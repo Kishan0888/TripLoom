@@ -1,0 +1,12 @@
+revoke execute on function public.admin_org_overview() from public, anon;
+revoke execute on function public.my_context() from public, anon;
+revoke execute on function public.get_gateway_config(uuid) from public, anon;
+revoke execute on function public.save_gateway_config(uuid,text,text,text,text,text[]) from public, anon;
+revoke execute on function public.create_invoice(jsonb) from public, anon;
+grant execute on function public.admin_org_overview() to authenticated;
+grant execute on function public.my_context() to authenticated;
+grant execute on function public.get_gateway_config(uuid) to authenticated;
+grant execute on function public.save_gateway_config(uuid,text,text,text,text,text[]) to authenticated;
+grant execute on function public.create_invoice(jsonb) to authenticated;
+alter default privileges in schema public revoke execute on functions from public;
+comment on table public.gateway_configs is 'Server-only: no browser policies by design. Read by edge functions with the service role.';
