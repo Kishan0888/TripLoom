@@ -4,6 +4,7 @@
 //   ANY  /gateway/return/<provider>   where the gateway sends the traveller back; verifies with the gateway, records, redirects
 //   POST /gateway/webhook/<provider>  server-to-server confirmations (razorpay, custom)
 //   POST /gateway/fail/razorpay       Razorpay Checkout reported a failed attempt; verified with Razorpay, then logged
+// Order IDs sent to gateways are numeric (YYMMDD + running number) from public.server_next_order_id().
 // Attempts that do not complete (declined, failed, cancelled) are written to public.payment_failures for the invoice.
 // Credentials are read from public.gateway_accounts with the service role; browsers never see secrets.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -44,6 +45,33 @@ const IV = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 const ccKey = (wk: string) => createHash("md5").update(wk).digest();
 const ccEncrypt = (t: string, wk: string) => { const c = createCipheriv("aes-128-cbc", ccKey(wk), IV); return c.update(t, "utf8", "hex") + c.final("hex"); };
 const ccDecrypt = (h: string, wk: string) => { const d = createDecipheriv("aes-128-cbc", ccKey(wk), IV); return d.update(h, "hex", "utf8") + d.final("utf8"); };
+
+// ICICI Bank Eazypay: AES-128-ECB (PKCS#7 padding) with the 16-character key from ICICI, base64 encoded.
+// The edge runtime has no ECB mode, so each block is encrypted on its own with AES-128-CBC and a zero IV, which is identical to ECB.
+const ZERO_IV = Buffer.alloc(16);
+function eazyEncrypt(t: string, key: string) {
+  const k = Buffer.from(key, "utf8"), data = Buffer.from(t, "utf8");
+  const pad = 16 - (data.length % 16), buf = Buffer.concat([data, Buffer.alloc(pad, pad)]);
+  const out: Buffer[] = [];
+  for (let i = 0; i < buf.length; i += 16) { const c = createCipheriv("aes-128-cbc", k, ZERO_IV); out.push(c.update(buf.subarray(i, i + 16)).subarray(0, 16)); c.final(); }
+  return Buffer.concat(out).toString("base64");
+}
+const EAZY_FIELDS = ["ID", "Response Code", "Unique Ref Number", "Service Tax Amount", "Processing Fee Amount", "Total Amount", "Transaction Amount",
+  "Transaction Date", "Interchange Value", "TDR", "Payment Mode", "SubMerchantId", "ReferenceNo", "TPS"];
+const EAZY_CODES: Record<string, string> = {
+  E005: "Unauthorized return URL (ask ICICI Bank to register the return URL)", E0031: "Mandatory fields from the merchant are empty",
+  E0032: "Mandatory fields from the bank are empty", E0036: "Transaction amount is empty", E00322: "Reference number is blank",
+  E00330: "Transaction amount does not match", E00332: "This reference was already used; please start the payment again",
+};
+const eazyMsg = (code: string) => EAZY_CODES[code] ?? (code ? `ICICI Bank response code ${code}` : "No response code from ICICI Bank");
+
+// American Express Payment Gateway (Mastercard Gateway platform). Only the gateway's own hosts are allowed.
+function mpgsHost(h: unknown) {
+  const host = String(h ?? "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
+  if (!/(^|\.)(americanexpress\.com|gateway\.mastercard\.com)$/.test(host)) throw new Error("American Express: the gateway host is not valid. Use the host from your onboarding, e.g. gateway-na.americanexpress.com");
+  return `https://${host}`;
+}
+const MPGS_V = "100";
 
 type Ctx = { order: any; acct: any; token: string };
 async function loadOrder(orderId: string | null | undefined): Promise<Ctx | null> {
@@ -92,11 +120,15 @@ async function initiate(req: Request) {
   if (org.payment_mode === "demo") return json({ demo: true });
   const { data: acct } = await db.from("gateway_accounts").select("*").eq("id", gateway_id).eq("org_id", inv.org_id).eq("enabled", true).maybeSingle();
   if (!acct || !acct.currencies.includes(inv.currency)) return json({ error: "This payment option isn’t available for this invoice." }, 400);
-  const amount = Number(mode === "full" ? inv.due : (inv.next_due_amount ?? inv.due));
-  if (!(amount > 0)) return json({ error: "Nothing is due on this invoice." }, 400);
+  // 'full' = whole balance, 'upto:<schedule id>' = that schedule plus any unpaid ones before it, otherwise the next schedule
+  const { data: modeAmt, error: modeErr } = await db.rpc("server_amount_for_mode", { p_invoice: inv.id, p_mode: String(mode ?? "next") });
+  if (modeErr) return json({ error: modeErr.message }, 400);
+  const amount = Math.round(Number(modeAmt) * 100) / 100;
+  if (!(amount > 0)) return json({ error: "Nothing is due for this schedule." }, 400);
 
-  const rnd = Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, "0")).join("");
-  const orderId = ("TL" + Date.now().toString(36) + rnd).toUpperCase();
+  const { data: nextId, error: idErr } = await db.rpc("server_next_order_id");
+  if (idErr || !nextId) return json({ error: "Could not start the payment. Please try again." }, 500);
+  const orderId = String(nextId);
   const ret = `${FN}/return/${acct.provider}?o=${orderId}`;
   const appBack = `${safeOrigin(origin)}/p/${token}`;
   const pub = acct.public_config || {}, sec = acct.secret_config || {};
@@ -176,6 +208,29 @@ async function initiate(req: Request) {
       await setRef(j.id);
       return json({ type: "redirect", url: j.url });
     }
+    case "amex": {
+      let host: string;
+      try { host = mpgsHost(pub.host); } catch (e) { return await startFail(String((e as Error).message), null); }
+      const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/session`, { method: "POST",
+        headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" },
+        body: JSON.stringify({ apiOperation: "INITIATE_CHECKOUT", checkoutMode: "WEBSITE",
+          interaction: { operation: "PURCHASE", returnUrl: ret, cancelUrl: `${ret}&cancel=1`, merchant: { name: org.name.slice(0, 40) } },
+          order: { id: orderId, amount: amount.toFixed(2), currency: inv.currency, description: desc } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.result === "ERROR" || !j.session?.id) return await startFail(`American Express: ${j.error?.explanation ?? j.error?.cause ?? "could not start checkout"}`, j);
+      await db.from("gateway_orders").update({ gateway_ref: j.session.id, response: { successIndicator: j.successIndicator ?? null } }).eq("order_id", orderId);
+      return json({ type: "mpgs", host, session_id: j.session.id });
+    }
+    case "icici": {
+      const key = String(sec.aes_key ?? "");
+      if (Buffer.from(key, "utf8").length !== 16) return await startFail("ICICI Bank: the AES key must be 16 characters.", null);
+      const base = live ? "https://eazypay.icicibank.com/EazyPG" : "https://eazypayuat.icicibank.com/EazyPG";
+      const amt = amount.toFixed(2), sub = String(pub.sub_merchant_id ?? "").trim(), paymode = String(pub.paymode || "9").trim();
+      const enc = (v: string) => encodeURIComponent(eazyEncrypt(v, key));
+      const q = [`merchantid=${encodeURIComponent(String(pub.merchant_id ?? "").trim())}`, `mandatory%20fields=${enc(`${orderId}|${sub}|${amt}`)}`, "optional%20fields=",
+        `returnurl=${enc(`${FN}/return/icici`)}`, `Reference%20No=${enc(orderId)}`, `submerchantid=${enc(sub)}`, `transaction%20amount=${enc(amt)}`, `paymode=${enc(paymode)}`].join("&");
+      return json({ type: "redirect", url: `${base}?${q}` });
+    }
     case "custom": {
       const vals: Record<string, string> = { amount: amount.toFixed(2), currency: inv.currency, reference: orderId, invoice: inv.number,
         email: cust.email ?? "", name: cust.name ?? "", return_url: `${appBack}?status=pending` };
@@ -236,7 +291,8 @@ async function handleReturn(provider: string, req: Request, url: URL) {
   if (req.method === "POST" && (req.headers.get("content-type") || "").includes("form")) {
     form = Object.fromEntries(Array.from((await req.formData()).entries()).map(([k, v]) => [k, String(v)]));
   }
-  const ctx = await loadOrder(url.searchParams.get("o") || form.orderNo || form.txnid);
+  if (!Object.keys(form).length && provider === "icici") form = Object.fromEntries(url.searchParams.entries());
+  const ctx = await loadOrder(url.searchParams.get("o") || form.orderNo || form.txnid || form.ReferenceNo || form["Reference No"]);
   if (!ctx || ctx.order.provider !== provider) return Response.redirect(DEFAULT_APP, 303);
   if (ctx.order.status === "paid") return back(ctx, "success");
   const pub = ctx.acct?.public_config || {}, sec = ctx.acct?.secret_config || {};
@@ -338,6 +394,52 @@ async function handleReturn(provider: string, req: Request, url: URL) {
       }
       await record(ctx, s.amount_total / 100, s.payment_intent ?? s.id, "Card · Stripe", s);
       return back(ctx, "success");
+    }
+    case "amex": {
+      const host = mpgsHost(pub.host);
+      const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/order/${encodeURIComponent(ctx.order.order_id)}`,
+        { headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password) } });
+      const o = await r.json().catch(() => ({}));
+      const txs = Array.isArray(o.transaction) ? o.transaction : [];
+      const tx = txs[txs.length - 1];
+      const card = o.sourceOfFunds?.provided?.card;
+      const method = card ? `${card.brand ?? "Card"} ••${String(card.number ?? "").slice(-4)}`.trim() : "American Express";
+      const captured = Number(o.totalCapturedAmount ?? 0);
+      if (r.ok && o.result === "SUCCESS" && captured > 0) {
+        await mark(ctx, "paid", o);
+        await record(ctx, captured, tx?.transaction?.receipt || tx?.transaction?.id || null, method, o);
+        return back(ctx, "success");
+      }
+      await mark(ctx, "failed", o);
+      await logFail(ctx, "failed", tx?.response?.acquirerMessage || tx?.response?.gatewayCode || o.error?.explanation || `Order status: ${o.status ?? "unknown"}`,
+        card ? method : null, tx?.transaction?.receipt || null, o, `amex:${ctx.order.order_id}:${tx?.transaction?.id ?? "x"}`);
+      return back(ctx, "failed");
+    }
+    case "icici": {
+      const g = (k: string) => String(form[k] ?? form[k.replace(/ /g, "_")] ?? "");
+      const key = String(sec.aes_key ?? "");
+      const code = g("Response Code");
+      const signed = eqHex(sha512([...EAZY_FIELDS.map(g), key].join("|")), g("RS").toLowerCase());
+      if (!signed || g("ReferenceNo") !== ctx.order.order_id) {
+        await mark(ctx, "invalid", form);
+        await logFail(ctx, "failed", "The gateway response could not be verified", null, null, null, `icici:${ctx.order.order_id}:invalid`);
+        return back(ctx, "failed");
+      }
+      const ref = g("Unique Ref Number") || null, mode = g("Payment Mode") ? `ICICI Bank · ${g("Payment Mode")}` : "ICICI Bank";
+      if (code === "E000") {
+        const paid = Number(g("Transaction Amount") || ctx.order.amount);
+        if (Math.abs(paid - Number(ctx.order.amount)) > 0.01) {
+          await mark(ctx, "amount_mismatch", form);
+          await logFail(ctx, "failed", `Amount mismatch: ICICI Bank reported ${paid}, expected ${ctx.order.amount}. Check the ICICI dashboard before following up.`, mode, ref, form, `icici:${ctx.order.order_id}:amount`);
+          return back(ctx, "failed");
+        }
+        await mark(ctx, "success", form);
+        await record(ctx, paid, ref, mode, form);
+        return back(ctx, "success");
+      }
+      await mark(ctx, "failed", form);
+      await logFail(ctx, "failed", eazyMsg(code), g("Payment Mode") || null, ref, form, `icici:${ctx.order.order_id}:${code || "none"}`);
+      return back(ctx, "failed");
     }
     case "custom":
       return back(ctx, "pending");

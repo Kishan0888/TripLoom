@@ -130,6 +130,8 @@ function GatewayModal({ provider, existing, onClose, onSaved }) {
     const kid = String(f.values.key_id ?? ''), sk = String(f.values.secret_key ?? '');
     if (provider === 'razorpay' && kid && !kid.startsWith(f.environment === 'live' ? 'rzp_live_' : 'rzp_test_')) e.push(`In ${f.environment === 'live' ? 'Live' : 'Test'} mode the Razorpay key ID starts with ${f.environment === 'live' ? 'rzp_live_' : 'rzp_test_'}.`);
     if (provider === 'stripe' && sk && !sk.startsWith(f.environment === 'live' ? 'sk_live_' : 'sk_test_')) e.push(`In ${f.environment === 'live' ? 'Live' : 'Test'} mode the Stripe secret key starts with ${f.environment === 'live' ? 'sk_live_' : 'sk_test_'}.`);
+    const mid = String(f.values.merchant_id ?? '').trim();
+    if (provider === 'amex' && mid && (f.environment === 'test') !== /^TEST/i.test(mid)) e.push(f.environment === 'test' ? 'In Test mode the American Express merchant ID starts with TEST.' : 'In Live mode use your live merchant ID (without TEST).');
     if (f.currencies.length === 0) e.push('Pick at least one currency.');
     if (e.length) { setErr(e); return; }
     setBusy(true);

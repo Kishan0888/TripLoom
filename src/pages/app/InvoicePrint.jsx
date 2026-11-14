@@ -17,7 +17,7 @@ export default function InvoicePrint() {
       supabase.from('instalment_status').select('*').eq('invoice_id', id).order('position'),
       supabase.from('invoice_lines').select('*').eq('invoice_id', id).order('position'),
       supabase.from('payment_details').select('paid_at,amount,method,tracking_id').eq('invoice_id', id).order('paid_at'),
-      supabase.from('invoices').select('customers(name,email,phone,country)').eq('id', id).single(),
+      supabase.from('invoices').select('customers(name,email,phone,country,company,address_line1,address_line2,city,state,zip,tax_id)').eq('id', id).single(),
     ]);
     return { org: must(org), inv: must(inv), inst: must(inst), lines: must(lines), pays: must(pays), cust: must(cust).customers };
   }, [slug, id]);

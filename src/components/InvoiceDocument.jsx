@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import qrcode from 'qrcode-generator';
-import { money, fd, istDate, ST_LBL, INST_LBL } from '../lib/format';
+import { money, fd, istDate, ST_LBL, INST_LBL, invStatus } from '../lib/format';
 
 // A4 invoice, laid out in millimetres so it prints (or saves as PDF) exactly one A4 width.
 // Colours are fixed (not theme tokens) so the printout is always black-on-white.
@@ -20,7 +20,7 @@ function Qr({ text, size = 20 }) {
 }
 
 export default function InvoiceDocument({ org, inv, customer, lines, instalments, payments, payUrl }) {
-  const status = inv.display_status;
+  const status = invStatus(inv);
   const paidInFull = status === 'paid';
   const balance = Math.max(0, Number(inv.due));
   return (
@@ -42,6 +42,7 @@ export default function InvoiceDocument({ org, inv, customer, lines, instalments
             <tr><th>Invoice no.</th><td className="a4-mono">{inv.number}</td></tr>
             <tr><th>Issue date</th><td>{fd(inv.issue_date)}</td></tr>
             {!paidInFull && inv.next_due_date && <tr><th>Next due</th><td>{fd(inv.next_due_date)}</td></tr>}
+            <tr><th>Currency</th><td>{inv.currency}</td></tr>
             <tr><th>Status</th><td>{ST_LBL[status] ?? status}</td></tr>
           </tbody></table>
         </div>
@@ -51,15 +52,16 @@ export default function InvoiceDocument({ org, inv, customer, lines, instalments
         <div>
           <div className="a4-label">Bill to</div>
           <div className="a4-strong">{customer.name}</div>
-          {customer.email && <div>{customer.email}</div>}
-          {customer.phone && <div>{customer.phone}</div>}
+          {customer.company && <div>{customer.company}</div>}
+          {customer.address_line1 && <div>{customer.address_line1}</div>}
+          {customer.address_line2 && <div>{customer.address_line2}</div>}
+          {(customer.city || customer.state || customer.zip) && <div>{[customer.city, customer.state, customer.zip].filter(Boolean).join(', ')}</div>}
           {customer.country && <div>{customer.country}</div>}
         </div>
         <div>
-          <div className="a4-label">Trip</div>
-          <div className="a4-strong">{inv.trip}</div>
-          <div>{inv.pax} traveller{inv.pax > 1 ? 's' : ''}{inv.travel_date ? ` · starts ${fd(inv.travel_date)}` : ''}</div>
-          <div>Currency: {inv.currency}</div>
+          {customer.email && <div>{customer.email}</div>}
+          {customer.phone && <div>{customer.phone}</div>}
+          {customer.tax_id && <div>Tax / VAT ID: {customer.tax_id}</div>}
         </div>
       </section>
 
@@ -88,7 +90,7 @@ export default function InvoiceDocument({ org, inv, customer, lines, instalments
       <section className="a4-block">
         <div className="a4-label">Payment schedule</div>
         <table className="a4-table a4-compact">
-          <thead><tr><th>Instalment</th><th>Due date</th><th className="r">Share</th><th className="r">Amount</th><th className="r">Paid</th><th className="r">Status</th></tr></thead>
+          <thead><tr><th>Schedule</th><th>Due date</th><th className="r">Share</th><th className="r">Amount</th><th className="r">Paid</th><th className="r">Status</th></tr></thead>
           <tbody>{instalments.map((s, k) => (
             <tr key={k}><td>{s.label}</td><td>{fd(s.due_date)}</td><td className="r">{Number(s.pct)}%</td><td className="r">{money(s.amount, inv.currency)}</td><td className="r">{money(s.paid_amount, inv.currency)}</td><td className="r">{INST_LBL[s.status] ?? s.status}</td></tr>
           ))}</tbody>
@@ -112,7 +114,7 @@ export default function InvoiceDocument({ org, inv, customer, lines, instalments
           <Qr text={payUrl} />
           <div>
             <div className="a4-strong">Pay online</div>
-            <div>Scan the code or open the link to pay the next instalment or the full balance securely.</div>
+            <div>Scan the code or open the link to pay securely online.</div>
             <div className="a4-mono a4-link">{payUrl}</div>
           </div>
         </section>

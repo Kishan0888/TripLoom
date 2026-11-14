@@ -77,6 +77,34 @@ export const PROVIDERS = {
     urls: [],
     envNote: 'Use sk_test_ keys in Test and sk_live_ keys in Live.',
   },
+  amex: {
+    name: 'American Express', mark: 'AMEX', color: '#016fd0',
+    blurb: 'Amex cards (and other cards enabled on your account) on the American Express Payment Gateway’s hosted checkout.',
+    where: 'From your American Express Payment Gateway onboarding: the gateway host, your Merchant ID, and an API password (Merchant Administration → Admin → Integration Settings → generate the API password).',
+    currencies: ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'AED', 'SGD', 'CAD'], fee: 3,
+    fields: [
+      { k: 'host', label: 'Gateway host', required: true, ph: 'e.g. gateway-na.americanexpress.com', hint: 'The address of your American Express Payment Gateway (shown in your onboarding email).',
+        pattern: /^(https?:\/\/)?([a-z0-9-]+\.)*(americanexpress\.com|gateway\.mastercard\.com)\/?$/i, patternMsg: 'The gateway host ends with americanexpress.com, e.g. gateway-na.americanexpress.com.' },
+      { k: 'merchant_id', label: 'Merchant ID', required: true, ph: 'e.g. TEST9800123456 or 9800123456' },
+      { k: 'api_password', label: 'API password', secret: true, required: true },
+    ],
+    urls: [],
+    envNote: 'In Test use your TEST merchant ID (it starts with TEST); in Live use your live merchant ID. Payments are confirmed with the gateway before they are recorded.',
+  },
+  icici: {
+    name: 'ICICI Bank', mark: 'ICICI', color: '#ae282e',
+    blurb: 'Cards, net banking and UPI through ICICI Bank’s payment gateway (Eazypay). INR only.',
+    where: 'ICICI Bank sends these in your payment gateway (Eazypay) onboarding email: Merchant ID, Sub-merchant ID, Paymode and the AES encryption key.',
+    currencies: ['INR'], fee: 1.8,
+    fields: [
+      { k: 'merchant_id', label: 'Merchant ID', required: true, ph: 'e.g. 136098', pattern: /^\d+$/, patternMsg: 'The ICICI Merchant ID is a number.' },
+      { k: 'sub_merchant_id', label: 'Sub-merchant ID', required: true, ph: 'e.g. 45' },
+      { k: 'paymode', label: 'Paymode', ph: '9', hint: '9 means all payment modes. Change it only if ICICI Bank gave you a different value.' },
+      { k: 'aes_key', label: 'AES encryption key', secret: true, required: true, pattern: /^.{16}$/, patternMsg: 'The AES key from ICICI Bank is exactly 16 characters.' },
+    ],
+    urls: [{ label: 'Return URL (ask ICICI Bank to register it for your Merchant ID)', value: `${GW}/return/icici` }],
+    envNote: 'Test uses ICICI’s UAT server and Live uses the production server. ICICI must register the return URL above, or payments stop with error E005.',
+  },
   custom: {
     name: 'Custom gateway', mark: '+', color: '#5b6476',
     blurb: 'Any other provider with a hosted payment page or payment link. Confirm payments by webhook or record them yourself.',
@@ -91,7 +119,7 @@ export const PROVIDERS = {
   },
 };
 
-export const PROVIDER_ORDER = ['razorpay', 'ccavenue', 'payu', 'cashfree', 'paypal', 'stripe', 'custom'];
+export const PROVIDER_ORDER = ['razorpay', 'ccavenue', 'payu', 'icici', 'amex', 'cashfree', 'paypal', 'stripe', 'custom'];
 export const GATEWAY_FN = GW;
 export const providerName = (p) => PROVIDERS[p]?.name ?? (p === 'manual' ? 'Recorded manually' : p === 'demo' ? 'Demo' : p);
 

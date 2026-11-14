@@ -44,7 +44,7 @@ function summary(inv: Inv, next?: Inst) {
     `<tr><td style="padding:7px 0;color:#6b7187;font-size:14px">${k}</td><td align="right" style="padding:7px 0;font-size:14px;${strong ? "font-weight:700;color:#1a1d29" : ""}">${v}</td></tr>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0;border-top:1px solid #e3e5ec;border-bottom:1px solid #e3e5ec">
 ${row("Invoice", esc(inv.number))}
-${row("Trip", esc(inv.trip))}
+${inv.trip ? row("Trip", esc(inv.trip)) : ""}
 ${inv.travel_date ? row("Travel date", fd(inv.travel_date)) : ""}
 ${row("Invoice total", money(inv.total, inv.currency))}
 ${Number(inv.paid) > 0 ? row("Paid so far", money(inv.paid, inv.currency)) : ""}
@@ -57,14 +57,14 @@ export function invoiceEmail(org: Org, inv: Inv, customerName: string, next: Ins
   const first = esc((customerName || "").split(" ")[0] || "there");
   const subject = `Invoice ${inv.number} from ${org.name}`;
   const inner = `<p style="margin:0 0 12px">Dear ${first},</p>
-<p style="margin:0">Thank you for booking with ${esc(org.name)}. Your invoice for <b>${esc(inv.trip)}</b> is ready.${next ? ` The next payment is <b>${money(next.remaining, inv.currency)}</b>, due on <b>${fd(next.due_date)}</b>.` : ""}</p>
+<p style="margin:0">Thank you for booking with ${esc(org.name)}. Your invoice${inv.trip ? ` for <b>${esc(inv.trip)}</b>` : ` <b>${esc(inv.number)}</b>`} is ready.${next ? ` The next payment is <b>${money(next.remaining, inv.currency)}</b>, due on <b>${fd(next.due_date)}</b>.` : ""}</p>
 ${summary(inv, next)}
 ${inv.notes ? `<p style="margin:0 0 6px;color:#4a5068;font-size:14px">${esc(inv.notes)}</p>` : ""}
 ${button(payUrl, "View invoice and pay")}
 <p style="margin:0;font-size:13px;color:#6b7187">You can pay the next instalment or the full balance securely online. <a href="${esc(payUrl)}/invoice" style="color:#26357a">Download the invoice (PDF)</a>.</p>`;
   const text = `Dear ${(customerName || "").split(" ")[0] || "there"},
 
-Your invoice ${inv.number} for ${inv.trip} from ${org.name} is ready.
+Your invoice ${inv.number}${inv.trip ? ` for ${inv.trip}` : ""} from ${org.name} is ready.
 Invoice total: ${money(inv.total, inv.currency)}
 Balance due: ${money(Math.max(0, inv.due), inv.currency)}${next ? `\nNext payment: ${money(next.remaining, inv.currency)} due ${fd(next.due_date)} (${next.label})` : ""}
 
@@ -82,11 +82,12 @@ export function reminderEmail(org: Org, inv: Inv, customerName: string, next: In
   const subject = overdue
     ? `Payment overdue: ${inv.number} · ${money(amount, inv.currency)}`
     : `Payment reminder: ${inv.number} · ${money(amount, inv.currency)}${next ? ` due ${fd(next.due_date)}` : ""}`;
+  const what = `<b>${esc(inv.trip || `invoice ${inv.number}`)}</b>`;
   const line = next
     ? (overdue
-      ? `the <b>${esc(next.label.toLowerCase())}</b> of <b>${money(amount, inv.currency)}</b> for <b>${esc(inv.trip)}</b> was due on <b>${fd(next.due_date)}</b> and is still unpaid.`
-      : `the <b>${esc(next.label.toLowerCase())}</b> of <b>${money(amount, inv.currency)}</b> for <b>${esc(inv.trip)}</b> is due on <b>${fd(next.due_date)}</b>.`)
-    : `a balance of <b>${money(amount, inv.currency)}</b> for <b>${esc(inv.trip)}</b> is still due.`;
+      ? `the <b>${esc(next.label.toLowerCase())}</b> of <b>${money(amount, inv.currency)}</b> for ${what} was due on <b>${fd(next.due_date)}</b> and is still unpaid.`
+      : `the <b>${esc(next.label.toLowerCase())}</b> of <b>${money(amount, inv.currency)}</b> for ${what} is due on <b>${fd(next.due_date)}</b>.`)
+    : `a balance of <b>${money(amount, inv.currency)}</b> for ${what} is still due.`;
   const inner = `<p style="margin:0 0 12px">Dear ${first},</p>
 <p style="margin:0">This is a friendly reminder that ${line} If you have already paid, please ignore this email.</p>
 ${summary(inv, next)}
@@ -94,7 +95,7 @@ ${button(payUrl, "Pay now")}
 <p style="margin:0;font-size:13px;color:#6b7187">Questions? Just reply to this email. <a href="${esc(payUrl)}/invoice" style="color:#26357a">Download the invoice (PDF)</a>.</p>`;
   const text = `Dear ${(customerName || "").split(" ")[0] || "there"},
 
-This is a friendly reminder about invoice ${inv.number} for ${inv.trip}.
+This is a friendly reminder about invoice ${inv.number}${inv.trip ? ` for ${inv.trip}` : ""}.
 ${next ? `${next.label}: ${money(amount, inv.currency)} ${overdue ? "was due" : "due"} ${fd(next.due_date)}` : `Balance due: ${money(amount, inv.currency)}`}
 If you have already paid, please ignore this email.
 

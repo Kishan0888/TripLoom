@@ -60,11 +60,17 @@ Owners connect one or more gateways in **Settings → Payment gateway**. Each in
 | Cashfree | App ID, Secret key | Order status fetched from Cashfree (`PAID`) |
 | PayPal | Client ID, Client secret | Order captured on return (`COMPLETED`) |
 | Stripe | Secret key | Checkout Session fetched (`payment_status = paid`) |
+| American Express | Gateway host, Merchant ID, API password | Hosted Checkout (Mastercard Gateway platform, API v100); order retrieved from the gateway (`result = SUCCESS`, captured amount) |
+| ICICI Bank (Eazypay) | Merchant ID, Sub-merchant ID, Paymode, AES key | AES-encrypted request; response signature (`RS`, SHA-512) checked, `Response Code = E000` and amount must match. ICICI must register the return URL `…/gateway/return/icici` |
 | Custom | Payment page URL with placeholders | Signed webhook (`X-TravoCloud-Signature`, HMAC-SHA256) or "Record payment" on the invoice |
 
 All gateway calls go through the `gateway` edge function (`supabase/functions/gateway/index.ts`). Secrets live in `gateway_accounts`, which has no browser access.
 
 Payment mode: **Demo** completes payments without charging (for demos); **Live** uses the connected gateways. Test vs Live is set per gateway.
+
+Order IDs sent to every gateway are numeric: `YYMMDD` + a running number, e.g. `261114000125` (`server_next_order_id()`). Older orders keep their earlier `TL…` IDs.
+
+The payment link opens the invoice with a pay button per unpaid schedule. A later schedule's button also covers any unpaid schedules before it, because payments are applied to schedules in order (`'upto:<schedule id>'`, worked out by `private.amount_for_mode`).
 
 Team members with Owner or Accounts roles can also **record a payment** on an invoice for money received outside the link (bank transfer, cash, cheque).
 
@@ -81,7 +87,7 @@ Owners upload a logo in Settings → Company (platform admins can do it from the
 
 ## Failed payment attempts
 
-Declined, failed and cancelled attempts are logged per invoice in `payment_failures` (readable by the organisation's team) and shown under **Failed payment attempts** on the invoice page, with a line in its activity timeline. Sources: CCAvenue, PayU and Cashfree responses; PayPal and Stripe returns and cancels; Razorpay Checkout failures (confirmed with the Razorpay API) and the `payment.failed` webhook; custom-gateway webhooks with a non-success status; gateway errors that stop a payment from starting; and declined demo payments. The custom webhook accepts `X-TravoCloud-Signature` (the older `X-TripLoom-Signature` header still works).
+The invoice page shows a **Transaction log** with every attempt: successful payments, declined/failed/cancelled attempts with the gateway's reason, and attempts where the payment page was opened but no result came back. Declined, failed and cancelled attempts are logged per invoice in `payment_failures` (readable by the organisation's team) and shown under **Failed payment attempts** on the invoice page, with a line in its activity timeline. Sources: CCAvenue, PayU and Cashfree responses; PayPal and Stripe returns and cancels; Razorpay Checkout failures (confirmed with the Razorpay API) and the `payment.failed` webhook; custom-gateway webhooks with a non-success status; gateway errors that stop a payment from starting; and declined demo payments. The custom webhook accepts `X-TravoCloud-Signature` (the older `X-TripLoom-Signature` header still works).
 
 ## Emails from the organisation's own mailbox
 
@@ -95,3 +101,9 @@ Supabase blocks outgoing ports 25 and 587, so mailboxes connect on **465 (SSL)**
 ## Website demo requests
 
 The website's demo form and the pricing-page popup save to `demo_requests` and call `mailer` (`notify_lead`) to email the request to **sales@travocloud.com** through TravoCloud's own mailbox. Set that mailbox up in the admin console under **Website leads**, where every request is also listed.
+
+## Guests and schedules
+
+- Guests (customers) are unique by email within an organisation (`customers_org_email_key`). The new-invoice screen searches guests by email and offers to add a new one, with company, address, city, state, country, ZIP and tax/VAT ID. Country and state are dropdowns (`country-region-data`).
+- A payment schedule can be set by **percentage** or by **amount** (`instalments.amount`); new invoices start with one "Schedule #1" for 100%.
+- Invoice statuses shown: Draft, Unpaid, Partially paid, Paid, Cancelled. Overdue is shown on the due date.

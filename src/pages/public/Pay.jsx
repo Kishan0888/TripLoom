@@ -2,15 +2,15 @@ import { useState, useEffect } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
-import { Loading, Thread, Icon, Modal, When } from '../../components/ui';
+import { Loading, Icon, Modal, When, InstPill } from '../../components/ui';
 import { OrgLogo } from '../../components/LogoUpload';
-import { money, fd } from '../../lib/format';
+import { money, fd, r2 } from '../../lib/format';
 import { GATEWAY_FN, GatewayMark, PROVIDERS, loadScript } from '../../lib/gateways';
 
 export default function Pay() {
   const { token } = useParams();
   const [sp, setSp] = useSearchParams();
-  const [mode, setMode] = useState('next');
+  const [mode, setMode] = useState('next'); // the schedule being paid: 'upto:<schedule id>'
   const [gw, setGw] = useState(null);
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(null);
@@ -27,15 +27,25 @@ export default function Pay() {
   if (!data) return <Shell><div className="cobody" style={{ textAlign: 'center' }}><h2>This payment link isn’t active</h2><p className="sub">It may have been cancelled or replaced. Please contact the tour operator who sent it.</p></div></Shell>;
 
   const { invoice: i, org, lines, instalments, gateways } = data;
-  const next = instalments.find((s) => s.status !== 'paid');
-  const unpaidCount = instalments.filter((s) => s.status !== 'paid').length;
-  const amt = mode === 'full' ? Number(i.due) : Number(next?.remaining ?? i.due);
+  // A pay button per unpaid schedule. Payments apply to schedules in order, so a later schedule's button also covers any unpaid ones before it.
+  let carry = 0;
+  const rows = instalments.map((s, k) => {
+    const rem = Number(s.remaining) || 0;
+    const covers = rem > 0.005 ? r2(carry + rem) : 0;
+    const before = carry > 0.005; carry = r2(carry + rem);
+    return { ...s, n: k + 1, rem, covers, before };
+  });
+  const unpaid = rows.filter((s) => s.rem > 0.005);
+  const amtFor = (m) => (m.startsWith('upto:') ? rows.find((s) => `upto:${s.id}` === m)?.covers ?? Number(i.due) : Number(unpaid[0]?.rem ?? i.due));
+  const busyFor = (m) => busy && mode === m;
   const isDemo = org.payment_mode === 'demo';
   const noGateway = !isDemo && gateways.length === 0;
   const chosen = gateways.find((g) => g.id === gw);
 
-  async function pay() {
-    setBusy(true); setErr(null);
+  async function pay(m) {
+    setMode(m); setBusy(true); setErr(null);
+    const amt = amtFor(m);
+    const mode = m;
     try {
       const res = await fetch(`${GATEWAY_FN}/initiate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, mode, gateway_id: gw, origin: window.location.origin }) });
@@ -51,6 +61,11 @@ export default function Pay() {
       if (j.type === 'cashfree') {
         await loadScript('https://sdk.cashfree.com/js/v3/cashfree.js');
         window.Cashfree({ mode: j.mode }).checkout({ paymentSessionId: j.payment_session_id, redirectTarget: '_self' }); return;
+      }
+      if (j.type === 'mpgs') {
+        await loadScript(`${j.host}/static/checkout/checkout.min.js`);
+        window.Checkout.configure({ session: { id: j.session_id } });
+        window.Checkout.showPaymentPage(); return;
       }
       if (j.type === 'razorpay') {
         await loadScript('https://checkout.razorpay.com/v1/checkout.js');
@@ -110,23 +125,20 @@ export default function Pay() {
       ) : (
         <div className="cobody">
           {(back === 'failed' || back === 'cancelled') && <div className="alert bad">{back === 'cancelled' ? 'The payment was cancelled. You have not been charged.' : 'The payment didn’t go through. Please try again or choose another option.'}</div>}
-          <div><span className="eyebrow">Invoice {i.number}</span><h2 style={{ fontSize: 20, marginTop: 4 }}>{i.trip}</h2>
-            <p className="sub">For {i.customer_name} · {i.pax} traveller{i.pax > 1 ? 's' : ''}{i.travel_date ? ` · starts ${fd(i.travel_date)}` : ''}</p></div>
-          <div className="due-now"><span className="sub" style={{ fontSize: 13 }}>You’re paying</span><div className="big">{money(amt, i.currency)}</div>
-            {next?.status === 'overdue' && mode !== 'full' && <When due={next.due_date} />}</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {next && <label className={`opt ${mode === 'next' ? 'on' : ''}`}><input type="radio" name="co" id="co-next" checked={mode === 'next'} onChange={() => setMode('next')} />
-              <div className="grow"><b>{next.label}</b><div className="muted" style={{ fontSize: 12.5 }}>Due {fd(next.due_date)}</div></div><span className="num" style={{ fontWeight: 600 }}>{money(next.remaining, i.currency)}</span></label>}
-            {unpaidCount > 1 && <label className={`opt ${mode === 'full' ? 'on' : ''}`}><input type="radio" name="co" id="co-full" checked={mode === 'full'} onChange={() => setMode('full')} />
-              <div className="grow"><b>Full balance</b><div className="muted" style={{ fontSize: 12.5 }}>Settle everything now</div></div><span className="num" style={{ fontWeight: 600 }}>{money(i.due, i.currency)}</span></label>}
+          <div className="pinv-head">
+            <div><span className="eyebrow">Invoice</span><h2 className="mono" style={{ fontSize: 19, marginTop: 4 }}>{i.number}</h2>
+              <p className="sub" style={{ fontSize: 13 }}>Issued {fd(i.issue_date)}{i.trip ? ` · ${i.trip}` : ''}</p></div>
+            <div className="pinv-bill"><span className="eyebrow">Bill to</span><b>{i.customer_name}</b>{data.customer?.company && <span>{data.customer.company}</span>}</div>
           </div>
-          <div><span className="eyebrow">Payment plan</span><div style={{ marginTop: 8 }}>
-            <Thread currency={i.currency} money={money} items={instalments.map((s) => ({ label: s.label, amount: s.amount, status: s.status, sub: s.status === 'paid' ? 'Paid' : `Due ${fd(s.due_date)}` }))} /></div></div>
-          <details><summary className="link" style={{ cursor: 'pointer' }}>What’s included</summary>
-            <div className="tw" style={{ marginTop: 10 }}><table className="t"><tbody>{lines.map((l, k) => <tr key={k}><td>{l.description}</td><td className="right num">{Number(l.qty)} × {money(l.rate, i.currency)}</td></tr>)}</tbody>
-              <tfoot><tr><td>Total{Number(i.tax) > 0 ? ` incl. ${Number(i.tax_pct)}% tax` : ''}</td><td className="right num">{money(i.total, i.currency)}</td></tr></tfoot></table></div></details>
+          <div className="tw"><table className="t pinv-lines"><thead><tr><th>Description</th><th className="right">Amount</th></tr></thead>
+            <tbody>{lines.map((l, k) => <tr key={k}><td>{l.description}{Number(l.qty) !== 1 && <span className="l2">{Number(l.qty)} × {money(l.rate, i.currency)}</span>}</td><td className="right num">{money(Number(l.qty) * Number(l.rate), i.currency)}</td></tr>)}</tbody>
+            <tfoot>
+              {Number(i.tax) > 0 && <tr><td className="right">Tax ({Number(i.tax_pct)}%)</td><td className="right num">{money(i.tax, i.currency)}</td></tr>}
+              <tr><td className="right">Invoice total</td><td className="right num">{money(i.total, i.currency)}</td></tr>
+              {Number(i.paid) > 0 && <tr><td className="right">Paid so far</td><td className="right num">{money(i.paid, i.currency)}</td></tr>}
+              <tr className="pinv-due"><td className="right">Balance due</td><td className="right num">{money(i.due, i.currency)}</td></tr>
+            </tfoot></table></div>
           {i.notes && <p className="sub" style={{ fontSize: 13 }}>{i.notes}</p>}
-          <a className="link" style={{ alignSelf: 'flex-start' }} href={`/p/${token}/invoice?print=1`} target="_blank" rel="noreferrer">Download invoice (PDF)</a>
 
           {!isDemo && gateways.length > 1 && (
             <div><span className="eyebrow">Pay with</span>
@@ -145,9 +157,31 @@ export default function Pay() {
           {err && <div className="alert bad">{err}</div>}
           {noGateway ? (
             <div className="alert warn">Online payment isn’t available for {i.currency} invoices yet. Please contact {org.name}{org.email ? ` at ${org.email}` : ''} to arrange payment.</div>
+          ) : rows.length === 1 || unpaid.length === 1 ? (
+            <div className="pinv-one">
+              {rows.length > 1 && <div className="pinv-sched-note"><b>{unpaid[0].label}</b> · due {fd(unpaid[0].due_date)}{unpaid[0].status === 'overdue' && <> · <When due={unpaid[0].due_date} /></>}</div>}
+              {rows.length === 1 && <div className="pinv-sched-note">Due {fd(unpaid[0].due_date)}{unpaid[0].status === 'overdue' && <> · <When due={unpaid[0].due_date} /></>}</div>}
+              <button className="btn primary paybtn" onClick={() => pay(`upto:${unpaid[0].id}`)} disabled={busy}><Icon name="lock" />{busy ? 'Opening secure payment…' : `Pay ${money(unpaid[0].covers, i.currency)} securely`}</button>
+            </div>
           ) : (
-            <button className="btn primary paybtn" onClick={pay} disabled={busy}><Icon name="lock" />{busy ? 'Opening secure payment…' : `Pay ${money(amt, i.currency)} securely`}</button>
+            <div><span className="eyebrow">Payment schedule</span>
+              <div className="pinv-sched">
+                {rows.map((s) => (
+                  <div className={`pinv-row ${s.rem > 0.005 ? '' : 'done'}`} key={s.id}>
+                    <div className="grow"><b>{s.label}</b>
+                      <div className="muted" style={{ fontSize: 12.5 }}>{s.rem > 0.005 ? <>Due {fd(s.due_date)}{s.status === 'overdue' && <> · <When due={s.due_date} /></>}</> : 'Paid'}{s.status === 'part' && ` · ${money(s.paid_amount, i.currency)} paid`}</div>
+                      {s.rem > 0.005 && s.before && <div className="muted" style={{ fontSize: 12 }}>Includes the earlier unpaid schedule{unpaid.indexOf(s) > 1 ? 's' : ''}</div>}
+                    </div>
+                    <span className="num" style={{ fontWeight: 600 }}>{money(s.amount, i.currency)}</span>
+                    {s.rem > 0.005
+                      ? <button className="btn primary sm" onClick={() => pay(`upto:${s.id}`)} disabled={busy}>{busyFor(`upto:${s.id}`) ? 'Opening…' : `Pay ${money(s.covers, i.currency)}`}</button>
+                      : <InstPill s="paid" />}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
+          <a className="link" style={{ alignSelf: 'flex-start' }} href={`/p/${token}/invoice?print=1`} target="_blank" rel="noreferrer">Download invoice (PDF)</a>
           <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>
             {isDemo ? 'Demo checkout: no card will be charged.' : `Processed securely by ${chosen ? PROVIDERS[chosen.provider]?.name ?? chosen.label : 'the payment provider'}. Your card details are never shared with ${org.name}.`}
           </p>

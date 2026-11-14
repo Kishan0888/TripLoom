@@ -4,7 +4,7 @@ import { supabase, must } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
 import { Loading, ErrorBox, Icon, StatusPill, Modal, Field, Empty, useToast } from '../../components/ui';
-import { money, fds, today, addDays, CURRENCIES } from '../../lib/format';
+import { money, fd, today, addDays, diffDays, invStatus, CURRENCIES } from '../../lib/format';
 import { emailInvoice } from '../../lib/email';
 
 export default function Invoices() {
@@ -26,9 +26,9 @@ export default function Invoices() {
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   const counts = { all: 0, draft: 0, sent: 0, partial: 0, overdue: 0, paid: 0, cancelled: 0 };
-  data.inv.forEach((i) => { counts.all++; counts[i.display_status]++; });
+  data.inv.forEach((i) => { counts.all++; counts[invStatus(i)]++; if (i.display_status === 'overdue') counts.overdue++; });
   const ql = q.trim().toLowerCase();
-  const rows = data.inv.filter((i) => (status === 'all' || i.display_status === status) && (!cust || i.customer_id === cust)
+  const rows = data.inv.filter((i) => (status === 'all' || (status === 'overdue' ? i.display_status === 'overdue' : invStatus(i) === status)) && (!cust || i.customer_id === cust)
     && (!ql || `${i.number} ${i.customer_name} ${i.trip}`.toLowerCase().includes(ql)));
   const chip = (k, l) => <button key={k} className={`chip ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>{l}<span>{counts[k]}</span></button>;
 
@@ -40,24 +40,24 @@ export default function Invoices() {
       </div>
       <section className="card">
         <div className="toolbar">
-          <div className="chips">{chip('all', 'All')}{chip('overdue', 'Overdue')}{chip('partial', 'Partially paid')}{chip('sent', 'Awaiting payment')}{chip('paid', 'Paid')}{chip('draft', 'Drafts')}</div>
+          <div className="chips">{chip('all', 'All')}{chip('draft', 'Draft')}{chip('sent', 'Unpaid')}{chip('partial', 'Partially paid')}{chip('paid', 'Paid')}{chip('cancelled', 'Cancelled')}{chip('overdue', 'Overdue')}</div>
           <select className="in sm" id="f-cust" style={{ width: 'auto', maxWidth: 200 }} value={cust} onChange={(e) => setSp(e.target.value ? { customer: e.target.value } : {})}>
             <option value="">All customers</option>{data.cs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <input className="in sm search" id="f-q" type="search" placeholder="Search invoice no., customer or trip" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="in sm search" id="f-q" type="search" placeholder="Search invoice no. or payee" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {rows.length === 0 ? <Empty>{data.inv.length ? 'No invoices match these filters.' : 'No invoices yet. Create your first one.'}</Empty> : (
-          <div className="tw"><table className="t"><thead><tr><th>Invoice</th><th>Customer & trip</th><th className="right">Total</th><th>Collected</th><th>Next due</th><th>Status</th></tr></thead><tbody>
+          <div className="tw"><table className="t"><thead><tr><th>Invoice # · Payee</th><th className="right">Invoice amount</th><th>Due date</th><th>Status</th></tr></thead><tbody>
             {rows.map((i) => {
-              const pc = Number(i.total) ? Math.min(100, (i.paid / i.total) * 100) : 0;
+              const st = invStatus(i);
+              const showDue = i.next_due_date && (st === 'sent' || st === 'partial' || st === 'draft');
+              const late = showDue && i.status === 'sent' && diffDays(today(), i.next_due_date) < 0;
               return (
                 <tr key={i.id} className="click" onClick={() => nav(`${base}/invoices/${i.id}`)}>
-                  <td><span className="mono">{i.number}</span><span className="l2">Issued {fds(i.issue_date)}</span></td>
-                  <td><b>{i.customer_name}</b><span className="l2">{i.trip}</span></td>
-                  <td className="right num"><b>{money(i.total, i.currency)}</b><span className="l2">{i.instalment_count} instalment{i.instalment_count > 1 ? 's' : ''}</span></td>
-                  <td style={{ minWidth: 130 }}><div className="prog"><span style={{ width: `${pc}%` }} /></div><span className="l2 num">{money(i.paid, i.currency)}</span></td>
-                  <td>{i.next_due_date && i.status === 'sent' ? <><span className="num">{money(i.next_due_amount, i.currency)}</span><span className="l2">{fds(i.next_due_date)} · {i.next_due_label}</span></> : <span className="muted">—</span>}</td>
-                  <td><StatusPill s={i.display_status} /></td>
+                  <td><span className="mono">{i.number}</span><span className="l2" style={{ color: 'var(--ink)', fontWeight: 600 }}>{i.customer_name}</span></td>
+                  <td className="right num"><b>{money(i.total, i.currency)}</b></td>
+                  <td>{showDue ? <>{fd(i.next_due_date)}{late && <span className="l2" style={{ color: 'var(--bad)', fontWeight: 600 }}>Overdue</span>}</> : <span className="muted">—</span>}</td>
+                  <td><StatusPill s={st} /></td>
                 </tr>
               );
             })}

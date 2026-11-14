@@ -29,7 +29,9 @@ export const istDate = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asi
 export const istTime = (ts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(new Date(ts));
 export const initials = (n = '') => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-export const ST_LBL = { draft: 'Draft', sent: 'Awaiting payment', partial: 'Partially paid', paid: 'Paid', overdue: 'Overdue', cancelled: 'Cancelled' };
+export const ST_LBL = { draft: 'Draft', sent: 'Unpaid', partial: 'Partially paid', paid: 'Paid', overdue: 'Overdue', cancelled: 'Cancelled' };
+// Invoice status shown to people: Draft / Unpaid / Partially paid / Paid / Cancelled. Overdue is shown on the due date, not as a status.
+export const invStatus = (i) => (i.display_status === 'overdue' ? (Number(i.paid) > 0.005 ? 'partial' : 'sent') : i.display_status);
 export const INST_LBL = { paid: 'Paid', part: 'Part paid', overdue: 'Overdue', open: 'Upcoming' };
 export const SETTLE_LBL = { credited: 'Bank credited', awaiting: 'Awaiting credit', late: 'Credit late' };
 export const ROLE_LBL = { owner: 'Owner', accounts: 'Accounts', sales: 'Sales' };

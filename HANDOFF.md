@@ -13,7 +13,7 @@ Multi-organisation payment collection for tour operators and DMCs:
 - **Invoices** in INR, USD, EUR, GBP, AUD, AED, SGD and CAD, with line items, tax %, trip name, travel date and pax.
 - **Instalment schedules**: split an invoice into deposit, balance or any number of parts by % and due date. The status of each part (open, part-paid, paid, overdue) is computed live.
 - **One public payment link per invoice** (`/p/<token>`). The traveller pays the next instalment or the full balance. There is also a printable A4 invoice with a QR code at `/p/<token>/invoice`.
-- **The operator's own payment gateways**: Razorpay, CCAvenue, PayU, Cashfree, PayPal, Stripe and Custom (any URL with placeholders plus a signed webhook). Each organisation can connect several. The payment page offers every enabled gateway that accepts the invoice's currency.
+- **The operator's own payment gateways**: Razorpay, CCAvenue, PayU, ICICI Bank (Eazypay), American Express, Cashfree, PayPal, Stripe and Custom (any URL with placeholders plus a signed webhook). Each organisation can connect several. The payment page offers every enabled gateway that accepts the invoice's currency.
 - **Payment mode per organisation**: *Demo* completes payments without charging (for sales demos). *Live* uses the connected gateways, and each gateway is set to Test or Live.
 - **Failed and declined attempts** are logged under each invoice, with the reason from the gateway.
 - **Manual payments**: the Owner or Accounts role records a bank transfer, cash or cheque against an invoice.
@@ -51,7 +51,7 @@ src/
     public/                 ← Pay (traveller payment page), PayInvoice (printable invoice)
   site/                     ← marketing website (scoped under the .mk CSS class)
 supabase/
-  migrations/               ← 10 SQL files: run IN ORDER on an empty Supabase project to recreate the whole database
+  migrations/               ← 11 SQL files: run IN ORDER on an empty Supabase project to recreate the whole database
   functions/
     admin-onboard/          ← create organisation + owner login, add members, suspend/reactivate
     gateway/                ← start payments and confirm them with every gateway; logs failures
@@ -214,3 +214,9 @@ Then pick one path:
 6. Reconciliation: the payment shows as Awaiting. Record the UTR and it changes to Credited.
 7. Live mode with a gateway in Test mode (e.g. Razorpay test keys): pay, return to the site, and see the payment recorded. Cancel a payment and see it logged.
 8. Signed in as a user of another organisation: none of the first organisation's data is visible.
+
+## 11. Changes after feedback round 1 (Nov 2026)
+Migration `20261114060000_feedback_round_1.sql`; front-end and `gateway`/`mailer` functions updated. See README "Guests and schedules".
+- Guests: unique email per org, full billing details, country/state dropdowns; the new invoice no longer asks for trip, travel date or travellers.
+- Schedules by % or amount; payment link shows the invoice with a pay button per schedule.
+- Numeric gateway order IDs; transaction log per invoice; AMEX and ICICI Bank gateways; logo upload fix (storage read policy).

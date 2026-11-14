@@ -5,7 +5,7 @@ import { useLoad } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
 import { Loading, ErrorBox, Icon, StatusPill, InstPill, When, Modal, Field, Pill, useToast, copyText } from '../../components/ui';
 import { OrgLogo } from '../../components/LogoUpload';
-import { money, fd, fds, payLink, istDate, istTime, today } from '../../lib/format';
+import { money, fd, fds, payLink, istDate, istTime, today, invStatus } from '../../lib/format';
 import { providerName } from '../../lib/gateways';
 import { emailInvoice } from '../../lib/email';
 import { PayTable } from './Payments';
@@ -27,21 +27,25 @@ export default function InvoiceDetail() {
   const toast = useToast();
   const [confirm, setConfirm] = useState(null);
   const { data, loading, error, reload } = useLoad(async () => {
-    const [inv, inst, lines, pays, act, cust, fails] = await Promise.all([
+    const [inv, inst, lines, pays, act, cust, fails, orders] = await Promise.all([
       supabase.from('invoice_summary').select('*').eq('id', id).single(),
       supabase.from('instalment_status').select('*').eq('invoice_id', id).order('position'),
       supabase.from('invoice_lines').select('*').eq('invoice_id', id).order('position'),
       supabase.from('payment_details').select('*').eq('invoice_id', id).order('paid_at'),
       supabase.from('activity').select('*').eq('invoice_id', id).order('created_at', { ascending: false }),
       supabase.from('invoices').select('customers(*)').eq('id', id).single(),
-      supabase.from('payment_failures').select('id,created_at,provider,amount,currency,status,reason,method,gateway_ref').eq('invoice_id', id).order('created_at', { ascending: false }),
+      supabase.from('payment_failures').select('id,created_at,provider,amount,currency,status,reason,method,gateway_ref,order_id').eq('invoice_id', id).order('created_at', { ascending: false }),
+      supabase.from('gateway_orders').select('order_id,provider,amount,currency,status,gateway_ref,created_at').eq('invoice_id', id).order('created_at', { ascending: false }),
     ]);
-    return { inv: must(inv), inst: must(inst), lines: must(lines), pays: must(pays), act: must(act), cust: must(cust).customers, fails: fails.error ? [] : fails.data };
+    return { inv: must(inv), inst: must(inst), lines: must(lines), pays: must(pays), act: must(act), cust: must(cust).customers,
+      fails: fails.error ? [] : fails.data, orders: orders.error ? [] : orders.data };
   }, [id]);
 
   if (loading && !data) return <Loading />;
   if (error) return <><Link className="crumb" to={`${base}/invoices`}>← Invoices</Link><ErrorBox error={{ message: 'This invoice could not be found.' }} /></>;
-  const { inv: i, inst, lines, pays, act, cust: c, fails } = data;
+  const { inv: i, inst, lines, pays, act, cust: c, fails, orders } = data;
+  const log = transactionLog(pays, fails, orders);
+  const addr = [c.address_line1, c.address_line2, [c.city, c.state, c.zip].filter(Boolean).join(', '), c.country].filter(Boolean);
   const pc = Number(i.total) ? Math.min(100, (i.paid / i.total) * 100) : 0;
   const link = payLink(i.public_token);
   const events = [...act.map((a) => ({ date: a.created_at, text: a.text }))];
@@ -73,8 +77,8 @@ export default function InvoiceDetail() {
     <>
       <div className="pagehead">
         <div><Link className="crumb" to={`${base}/invoices`}>← Invoices</Link>
-          <div className="dhead"><h1 style={{ fontSize: 24 }}>{i.number}</h1><StatusPill s={i.display_status} /></div>
-          <p className="sub">{i.customer_name} · {i.trip}</p></div>
+          <div className="dhead"><h1 style={{ fontSize: 24 }}>{i.number}</h1><StatusPill s={invStatus(i)} /></div>
+          <p className="sub">{i.customer_name}{i.trip ? ` · ${i.trip}` : ''}</p></div>
         <div className="actions">
           <Link className="btn" to={`${base}/invoices/${i.id}/print?print=1`} target="_blank"><Icon name="inv" />Download PDF</Link>
           {i.status === 'draft' && <><button className="btn danger" onClick={() => setConfirm('delete')}>Delete draft</button><button className="btn primary" onClick={() => act2('send')}>Send invoice</button></>}
@@ -100,8 +104,8 @@ export default function InvoiceDetail() {
             <div className="amounts"><div><span>Invoice total</span><b>{money(i.total, i.currency)}</b></div><div><span>Collected</span><b style={{ color: 'var(--good)' }}>{money(i.paid, i.currency)}</b></div><div><span>Balance</span><b>{money(Math.max(0, i.due), i.currency)}</b></div></div>
             <div className="prog" style={{ marginTop: 14, height: 8 }}><span style={{ width: `${pc}%` }} /></div>
           </section>
-          <section className="card"><div className="card-h"><div><h2>Instalments</h2><p>Paid amounts are applied to instalments in order.</p></div></div>
-            <div className="tw"><table className="t"><thead><tr><th>Instalment</th><th>Due</th><th className="right">Amount</th><th className="right">Paid</th><th>Status</th></tr></thead><tbody>
+          <section className="card"><div className="card-h"><div><h2>Payment schedule</h2><p>Paid amounts are applied to schedules in order.</p></div></div>
+            <div className="tw"><table className="t"><thead><tr><th>Schedule</th><th>Due</th><th className="right">Amount</th><th className="right">Paid</th><th>Status</th></tr></thead><tbody>
               {inst.map((s) => <tr key={s.id}><td><b>{s.label}</b><span className="l2">{Number(s.pct)}% of total</span></td><td>{fd(s.due_date)}{s.status !== 'paid' && i.status === 'sent' && <span className="l2"><When due={s.due_date} /></span>}</td>
                 <td className="right num">{money(s.amount, i.currency)}</td><td className="right num">{money(s.paid_amount, i.currency)}</td><td><InstPill s={s.status} /></td></tr>)}
             </tbody></table></div>
@@ -115,16 +119,17 @@ export default function InvoiceDetail() {
           </section>
           <section className="card"><div className="card-h"><div><h2>Payments on this invoice</h2><p>INR settled after conversion and gateway fees</p></div></div>
             {pays.length ? <PayTable rows={pays} base={base} onInvoice /> : <div className="empty">No payments yet.</div>}</section>
-          {fails.length > 0 && (
-            <section className="card"><div className="card-h"><div><h2>Failed payment attempts ({fails.length})</h2><p>Attempts that were declined, failed or cancelled. No money was collected for these.</p></div></div>
-              <div className="tw"><table className="t"><thead><tr><th>Date</th><th>Gateway</th><th className="right">Amount</th><th>Reason</th><th>Status</th></tr></thead><tbody>
-                {fails.map((f) => (
-                  <tr key={f.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{fds(istDate(f.created_at))}<span className="l2">{istTime(f.created_at)}</span></td>
-                    <td>{providerName(f.provider)}{(f.method || f.gateway_ref) && <span className="l2">{[f.method, f.gateway_ref].filter(Boolean).join(' · ')}</span>}</td>
-                    <td className="right num">{f.amount != null ? money(f.amount, f.currency || i.currency) : '—'}</td>
-                    <td style={{ minWidth: 200 }}>{f.reason || '—'}</td>
-                    <td><Pill kind={f.status === 'cancelled' ? 'awaiting' : 'fail'}>{f.status === 'cancelled' ? 'Cancelled' : 'Failed'}</Pill></td>
+          {log.length > 0 && (
+            <section className="card"><div className="card-h"><div><h2>Transaction log ({log.length})</h2><p>Every payment attempt on this invoice and its payment link: successful, failed, cancelled or left unfinished, with the gateway’s reason.</p></div></div>
+              <div className="tw"><table className="t"><thead><tr><th>Date</th><th>Gateway</th><th>Order ID</th><th className="right">Amount</th><th>Result</th></tr></thead><tbody>
+                {log.map((t) => (
+                  <tr key={t.key}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fds(istDate(t.at))}<span className="l2">{istTime(t.at)}</span></td>
+                    <td>{providerName(t.provider)}{t.method && <span className="l2">{t.method}</span>}</td>
+                    <td className="mono" style={{ fontSize: 12.5 }}>{t.order || '—'}{t.ref && <span className="l2">{t.ref}</span>}</td>
+                    <td className="right num">{t.amount != null ? money(t.amount, t.currency || i.currency) : '—'}</td>
+                    <td style={{ minWidth: 190 }}><Pill kind={t.kind === 'success' ? 'paid' : t.kind === 'started' ? '' : t.kind === 'cancelled' ? 'awaiting' : 'fail'}>{{ success: 'Success', failed: 'Failed', cancelled: 'Cancelled', started: 'No result' }[t.kind]}</Pill>
+                      {t.reason && <span className="l2" style={{ whiteSpace: 'normal', marginTop: 4 }}>{t.reason}</span>}</td>
                   </tr>
                 ))}
               </tbody></table></div>
@@ -134,14 +139,15 @@ export default function InvoiceDetail() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
           <section className="card">
             <h2 style={{ marginBottom: 12 }}>Customer</h2>
-            <dl className="kv"><dt>Name</dt><dd>{c.name}</dd><dt>Email</dt><dd>{c.email}</dd><dt>Phone</dt><dd>{c.phone || '—'}</dd><dt>Country</dt><dd>{c.country || '—'}</dd></dl>
-            <h2 style={{ margin: '18px 0 12px' }}>Trip</h2>
-            <dl className="kv"><dt>Trip</dt><dd>{i.trip}</dd><dt>Travel</dt><dd>{fd(i.travel_date)}</dd><dt>Travellers</dt><dd>{i.pax}</dd><dt>Issued</dt><dd>{fd(i.issue_date)}</dd></dl>
+            <dl className="kv"><dt>Name</dt><dd>{c.name}</dd>{c.company && <><dt>Company</dt><dd>{c.company}</dd></>}<dt>Email</dt><dd>{c.email}</dd><dt>Phone</dt><dd>{c.phone || '—'}</dd>
+              <dt>Address</dt><dd>{addr.length ? addr.map((x) => <div key={x}>{x}</div>) : '—'}</dd>{c.tax_id && <><dt>Tax / VAT ID</dt><dd className="mono">{c.tax_id}</dd></>}<dt>Issued</dt><dd>{fd(i.issue_date)}</dd></dl>
+            {i.trip && <><h2 style={{ margin: '18px 0 12px' }}>Trip</h2>
+              <dl className="kv"><dt>Trip</dt><dd>{i.trip}</dd>{i.travel_date && <><dt>Travel</dt><dd>{fd(i.travel_date)}</dd></>}<dt>Travellers</dt><dd>{i.pax}</dd></dl></>}
           </section>
           {i.status === 'sent' && (
             <section className="card"><h2 style={{ marginBottom: 12 }}>Payment link</h2>
               <div className="copyrow"><input className="in" id="d-link" readOnly value={link} /><button className="btn" onClick={() => copyText(link, toast)}>Copy</button></div>
-              <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Opens the next unpaid instalment. Your customer can also pay the full balance.</p></section>
+              <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Opens the invoice with a pay button for each unpaid schedule.</p></section>
           )}
           <section className="card"><h2 style={{ marginBottom: 14 }}>Activity</h2>
             <div className="timeline">{events.map((e, k) => <div className="ev" key={k}><time>{fds(istDate(e.date))}</time><span>{e.text}</span></div>)}</div></section>
@@ -156,6 +162,19 @@ export default function InvoiceDetail() {
       )}
     </>
   );
+}
+
+// Every attempt: successful payments, logged failures/cancellations, and gateway orders that never came back with a result.
+function transactionLog(pays, fails, orders) {
+  const rows = [];
+  const done = new Set();
+  pays.forEach((p) => { rows.push({ key: `p${p.id}`, at: p.paid_at, kind: 'success', provider: p.gateway, method: p.method, order: p.order_id, ref: p.tracking_id, amount: p.amount, currency: p.currency,
+    reason: p.gateway === 'manual' ? 'Recorded manually' : null }); if (p.order_id) done.add(p.order_id); });
+  fails.forEach((f) => { rows.push({ key: `f${f.id}`, at: f.created_at, kind: f.status === 'cancelled' ? 'cancelled' : 'failed', provider: f.provider, method: f.method, order: f.order_id, ref: f.gateway_ref,
+    amount: f.amount, currency: f.currency, reason: f.reason }); if (f.order_id) done.add(f.order_id); });
+  orders.forEach((o) => { if (!done.has(o.order_id) && o.status !== 'paid') rows.push({ key: `o${o.order_id}`, at: o.created_at, kind: 'started', provider: o.provider, order: o.order_id,
+    ref: null, amount: o.amount, currency: o.currency, reason: 'Payment page opened; no result came back (the guest may have closed the page).' }); });
+  return rows.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
 function RecordPayment({ inv, onClose, onSaved }) {

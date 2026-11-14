@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase, must } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
@@ -8,7 +8,8 @@ import { money, inr0, today, addDays, fd, r2, CURRENCIES } from '../../lib/forma
 import { CustomerModal } from './Customers';
 import { emailInvoice } from '../../lib/email';
 
-const PRESETS = { '100': ['Full payment'], '30,70': ['Deposit', 'Balance'], '50,50': ['Deposit', 'Balance'], '20,40,40': ['Booking deposit', 'Second instalment', 'Final balance'] };
+const PRESETS = ['100', '30,70', '50,50', '20,40,40'];
+const sched = (k) => `Schedule #${k + 1}`;
 
 export default function InvoiceNew() {
   const { org, base, refreshCounts } = useOrg();
@@ -23,23 +24,26 @@ export default function InvoiceNew() {
     return { cs: must(cs), items: must(items), fx: Object.fromEntries(must(fx).map((r) => [r.currency, Number(r.rate_to_inr)])) };
   }, [org.id]);
   const t = today();
-  const [d, setD] = useState({ customer_id: '', currency: 'USD', trip: '', travel_date: '', pax: 2, tax_pct: 0, notes: '',
+  const [d, setD] = useState({ customer_id: '', currency: 'USD', tax_pct: 0, notes: '', schedule_by: 'percent',
     lines: [{ description: '', qty: 1, rate: 0 }],
-    instalments: [{ label: 'Deposit', pct: 30, due_date: addDays(t, 3) }, { label: 'Balance', pct: 70, due_date: addDays(t, 30) }] });
+    instalments: [{ label: sched(0), pct: 100, amount: '', due_date: addDays(t, 3) }] });
   const [errs, setErrs] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [newCust, setNewCust] = useState(false);
+  const [newCust, setNewCust] = useState(null);
 
   const totals = useMemo(() => {
     const sub = d.lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
     const tax = r2(sub * (Number(d.tax_pct) || 0) / 100);
     const total = r2(sub + tax);
     let acc = 0;
+    const byAmt = d.schedule_by === 'amount';
     const inst = d.instalments.map((s, k) => {
-      const amt = k === d.instalments.length - 1 ? r2(total - acc) : r2(total * (Number(s.pct) || 0) / 100);
+      const amt = byAmt ? r2(s.amount) : k === d.instalments.length - 1 ? r2(total - acc) : r2(total * (Number(s.pct) || 0) / 100);
       acc = r2(acc + amt); return amt;
     });
-    return { sub: r2(sub), tax, total, inst, pctSum: r2(d.instalments.reduce((a, s) => a + (Number(s.pct) || 0), 0)) };
+    const pcts = d.instalments.map((s, k) => (byAmt ? (total > 0 ? r2((Number(s.amount) || 0) / total * 100) : 0) : Number(s.pct) || 0));
+    return { sub: r2(sub), tax, total, inst, pcts, pctSum: r2(d.instalments.reduce((a, s) => a + (Number(s.pct) || 0), 0)),
+      amtSum: r2(d.instalments.reduce((a, s) => a + (Number(s.amount) || 0), 0)) };
   }, [d]);
 
   if (loading && !data) return <Loading />;
@@ -51,26 +55,39 @@ export default function InvoiceNew() {
   function addItem(id) {
     const it = data.items.find((x) => x.id === id); if (!it) return;
     const rate = r2(Number(it.price) * fx(it.currency) / fx(d.currency));
-    const line = { description: it.name, qty: it.unit.includes('person') ? Number(d.pax) || 1 : 1, rate };
+    const line = { description: it.name, qty: 1, rate };
     setD((p) => {
       const blank = p.lines.findIndex((l) => !l.description.trim() && !(Number(l.rate) > 0));
       const lines = [...p.lines]; if (blank >= 0) lines[blank] = line; else lines.push(line);
       return { ...p, lines };
     });
   }
+  // Splits the total by percentages; the last schedule takes the rounding difference.
+  const splitAmounts = (pcts, total) => { let acc = 0; return pcts.map((pc, k) => { const a = k === pcts.length - 1 ? r2(total - acc) : r2(total * pc / 100); acc = r2(acc + a); return a; }); };
   function preset(key) {
     const pcts = key.split(',').map(Number);
-    const end = d.travel_date ? addDays(d.travel_date, -21) : addDays(t, 60);
-    setD((p) => ({ ...p, instalments: pcts.map((pct, k) => ({ label: PRESETS[key][k], pct,
-      due_date: k === 0 ? addDays(t, 3) : k === pcts.length - 1 ? (end > addDays(t, 3) ? end : addDays(t, 30 * k)) : addDays(t, 30 * k) })) }));
+    const amts = splitAmounts(pcts, totals.total);
+    setD((p) => ({ ...p, instalments: pcts.map((pct, k) => ({ label: sched(k), pct, amount: amts[k] || '',
+      due_date: p.instalments[k]?.due_date || (k === 0 ? addDays(t, 3) : addDays(t, 30 * k)) })) }));
   }
+  const presetOn = (key) => { const pcts = key.split(','); return pcts.length === d.instalments.length && pcts.every((pc, k) => Math.abs(totals.pcts[k] - Number(pc)) < 0.01); };
+  function setScheduleBy(mode) {
+    if (mode === d.schedule_by) return;
+    setD((p) => {
+      if (mode === 'amount') return { ...p, schedule_by: mode, instalments: p.instalments.map((s, k) => ({ ...s, amount: totals.inst[k] || '' })) };
+      let acc = 0;
+      return { ...p, schedule_by: mode, instalments: p.instalments.map((s, k) => {
+        const pc = k === p.instalments.length - 1 ? r2(100 - acc) : (totals.total > 0 ? r2((Number(s.amount) || 0) / totals.total * 100) : 0); acc = r2(acc + pc); return { ...s, pct: pc }; }) };
+    });
+  }
+  const byAmt = d.schedule_by === 'amount';
+  const schedOk = byAmt ? Math.abs(totals.amtSum - totals.total) < 0.01 : Math.abs(totals.pctSum - 100) < 0.01;
   function validate() {
     const e = [];
-    if (!d.customer_id) e.push('Choose a customer.');
-    if (!d.trip.trim()) e.push('Add a trip name.');
+    if (!d.customer_id) e.push('Choose a guest.');
     if (!d.lines.some((l) => l.description.trim() && l.qty * l.rate > 0)) e.push('Add at least one service with a quantity and rate.');
-    if (Math.abs(totals.pctSum - 100) >= 0.01) e.push(`Instalments add up to ${totals.pctSum}%. They must total 100%.`);
-    if (d.instalments.some((s) => !s.due_date)) e.push('Give every instalment a due date.');
+    if (!schedOk) e.push(byAmt ? `Schedules add up to ${money(totals.amtSum, d.currency)}. They must equal the invoice total of ${money(totals.total, d.currency)}.` : `Schedules add up to ${totals.pctSum}%. They must total 100%.`);
+    if (d.instalments.some((s) => !s.due_date)) e.push('Give every schedule a due date.');
     return e;
   }
   async function save(send) {
@@ -78,9 +95,10 @@ export default function InvoiceNew() {
     setErrs(e); if (e.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     setBusy(true);
     const lines = d.lines.filter((l) => l.description.trim() && l.qty * l.rate > 0).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), rate: Number(l.rate) }));
-    const { data: id, error } = await supabase.rpc('create_invoice', { p: { ...d, org_id: org.id, trip: d.trip.trim() || 'Untitled trip', send,
+    const { data: id, error } = await supabase.rpc('create_invoice', { p: { org_id: org.id, customer_id: d.customer_id, currency: d.currency, tax_pct: d.tax_pct, notes: d.notes, trip: '', pax: 1, send,
+      schedule_by: d.schedule_by,
       lines: lines.length ? lines : [{ description: 'To be confirmed', qty: 1, rate: 0 }],
-      instalments: d.instalments.map((s) => ({ label: s.label || 'Instalment', pct: Number(s.pct), due_date: s.due_date || addDays(t, 30) })) } });
+      instalments: d.instalments.map((s, k) => ({ label: s.label || sched(k), pct: Number(s.pct), amount: byAmt ? Number(s.amount) || 0 : undefined, due_date: s.due_date || addDays(t, 30) })) } });
     if (error) { setBusy(false); setErrs([error.message]); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     if (send) {
       const r = await emailInvoice(id, 'invoice');
@@ -101,14 +119,11 @@ export default function InvoiceNew() {
       {errs.length > 0 && <div className="alert bad">{errs.map((x) => <div key={x}>{x}</div>)}</div>}
       <div className="builder">
         <div className="bmain">
-          <section className="card"><div className="card-h"><h2>Customer and trip</h2><button className="link" onClick={() => setNewCust(true)}>+ New customer</button></div>
+          <section className="card"><div className="card-h"><h2>Guest</h2><button className="link" onClick={() => setNewCust({})}>+ New guest</button></div>
             <div className="fgrid">
-              <Field label="Customer" id="b-cust"><select className="in" id="b-cust" value={d.customer_id} onChange={(e) => { const c = data.cs.find((x) => x.id === e.target.value); setD((p) => ({ ...p, customer_id: e.target.value, currency: c?.currency || p.currency })); }}>
-                <option value="">Choose a customer</option>{data.cs.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.currency}</option>)}</select></Field>
-              <Field label="Invoice currency" id="b-cur" hint="The customer pays in this currency. You receive INR."><select className="in" id="b-cur" value={d.currency} onChange={(e) => upd('currency', e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
-              <Field label="Trip name" id="b-trip" span><input className="in" id="b-trip" value={d.trip} onChange={(e) => upd('trip', e.target.value)} placeholder="e.g. Rajasthan Heritage, private tour" /></Field>
-              <Field label="Travel start date" id="b-travel"><input className="in" id="b-travel" type="date" value={d.travel_date} onChange={(e) => upd('travel_date', e.target.value)} /></Field>
-              <Field label="Travellers" id="b-pax"><input className="in" id="b-pax" type="number" min="1" value={d.pax} onChange={(e) => upd('pax', e.target.value)} /></Field>
+              <Field label="Search by email" id="b-cust" span><GuestPicker customers={data.cs} value={d.customer_id}
+                onPick={(c) => setD((p) => ({ ...p, customer_id: c?.id || '', currency: c?.currency || p.currency }))} onNew={(email) => setNewCust({ email })} /></Field>
+              <Field label="Invoice currency" id="b-cur" hint="The guest pays in this currency. You receive INR."><select className="in" id="b-cur" value={d.currency} onChange={(e) => upd('currency', e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
             </div>
           </section>
           <section className="card"><div className="card-h"><h2>Services</h2></div>
@@ -132,39 +147,87 @@ export default function InvoiceNew() {
             </div>
             <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>Catalogue prices convert at the platform’s reference rate. Edit any rate before sending.</p>
           </section>
-          <section className="card"><div className="card-h"><div><h2>Payment schedule</h2><p>Each instalment gets its own due date and reminders.</p></div></div>
-            <div className="presets">{Object.keys(PRESETS).map((k) => <button key={k} className="chip" onClick={() => preset(k)}>{k === '100' ? 'Full payment' : k.replace(/,/g, ' / ')}</button>)}</div>
-            <div className="tw"><table className="t lines"><thead><tr><th style={{ minWidth: 150 }}>Instalment</th><th style={{ width: 90 }}>% of total</th><th style={{ width: 160 }}>Due date</th><th className="right" style={{ width: 130 }}>Amount</th><th style={{ width: 40 }} /></tr></thead><tbody>
+          <section className="card"><div className="card-h"><div><h2>Payment schedule</h2><p>Each schedule gets its own due date and pay button on the payment link.</p></div>
+            <div className="seg" role="group" aria-label="Schedule by">
+              <button type="button" className={!byAmt ? 'on' : ''} onClick={() => setScheduleBy('percent')}>% of total</button>
+              <button type="button" className={byAmt ? 'on' : ''} onClick={() => setScheduleBy('amount')}>Amount</button></div></div>
+            <div className="presets">{PRESETS.map((k) => <button key={k} className={`chip ${presetOn(k) ? 'on' : ''}`} onClick={() => preset(k)}>{k === '100' ? 'Full payment' : k.replace(/,/g, ' / ')}</button>)}</div>
+            <div className="tw"><table className="t lines"><thead><tr><th style={{ minWidth: 150 }}>Schedule</th><th style={{ width: 130 }}>{byAmt ? `Amount (${d.currency})` : '% of total'}</th><th style={{ width: 160 }}>Due date</th><th className="right" style={{ width: 130 }}>{byAmt ? '% of total' : 'Amount'}</th><th style={{ width: 40 }} /></tr></thead><tbody>
               {d.instalments.map((s, k) => (
                 <tr key={k}>
                   <td><input className="in" id={`sl-${k}`} value={s.label} onChange={(e) => updInst(k, 'label', e.target.value)} /></td>
-                  <td><input className="in num" id={`sp-${k}`} type="number" min="0" max="100" step="0.01" value={s.pct} onChange={(e) => updInst(k, 'pct', e.target.value)} /></td>
+                  <td>{byAmt
+                    ? <input className="in num" id={`sa-${k}`} type="number" min="0" step="0.01" value={s.amount} onChange={(e) => updInst(k, 'amount', e.target.value)} />
+                    : <input className="in num" id={`sp-${k}`} type="number" min="0" max="100" step="0.01" value={s.pct} onChange={(e) => updInst(k, 'pct', e.target.value)} />}</td>
                   <td><input className="in" id={`sd-${k}`} type="date" value={s.due_date} onChange={(e) => updInst(k, 'due_date', e.target.value)} /></td>
-                  <td className="right num">{money(totals.inst[k], d.currency)}</td>
-                  <td><button className="btn ghost sm" aria-label="Remove instalment" disabled={d.instalments.length < 2} onClick={() => setD((p) => ({ ...p, instalments: p.instalments.filter((_, j) => j !== k) }))}>✕</button></td>
+                  <td className="right num">{byAmt ? `${totals.pcts[k]}%` : money(totals.inst[k], d.currency)}</td>
+                  <td><button className="btn ghost sm" aria-label="Remove schedule" disabled={d.instalments.length < 2} onClick={() => setD((p) => ({ ...p, instalments: p.instalments.filter((_, j) => j !== k) }))}>✕</button></td>
                 </tr>
               ))}
             </tbody></table></div>
             <div className="addrow">
-              <button className="btn sm" onClick={() => setD((p) => ({ ...p, instalments: [...p.instalments, { label: `Instalment ${p.instalments.length + 1}`, pct: Math.max(0, r2(100 - totals.pctSum)), due_date: addDays(p.instalments.at(-1)?.due_date || t, 30) }] }))}>Add instalment</button>
-              <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 600, color: Math.abs(totals.pctSum - 100) < 0.01 ? 'var(--good)' : 'var(--bad)' }}>
-                {Math.abs(totals.pctSum - 100) < 0.01 ? 'Adds up to 100%' : `Adds up to ${totals.pctSum}%. Make it 100%.`}</span>
+              <button className="btn sm" onClick={() => setD((p) => ({ ...p, instalments: [...p.instalments, { label: sched(p.instalments.length),
+                pct: Math.max(0, r2(100 - totals.pctSum)), amount: Math.max(0, r2(totals.total - totals.amtSum)) || '', due_date: addDays(p.instalments.at(-1)?.due_date || t, 30) }] }))}>Add schedule</button>
+              <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 600, color: schedOk ? 'var(--good)' : 'var(--bad)' }}>
+                {byAmt ? (schedOk ? `Adds up to ${money(totals.total, d.currency)}` : `Adds up to ${money(totals.amtSum, d.currency)} of ${money(totals.total, d.currency)}.`)
+                  : (schedOk ? 'Adds up to 100%' : `Adds up to ${totals.pctSum}%. Make it 100%.`)}</span>
             </div>
           </section>
           <section className="card"><div className="card-h"><h2>Note to customer</h2></div><textarea className="in" id="b-notes" rows={3} placeholder="Shown on the payment page" value={d.notes} onChange={(e) => upd('notes', e.target.value)} /></section>
         </div>
         <aside><div className="card sticky">
           <span className="eyebrow">Summary</span>
-          <div style={{ margin: '10px 0 14px' }}>{cust ? <><b>{cust.name}</b><div className="muted" style={{ fontSize: 12.5 }}>{cust.email}</div></> : <span className="muted">No customer chosen yet</span>}</div>
+          <div style={{ margin: '10px 0 14px' }}>{cust ? <><b>{cust.name}</b><div className="muted" style={{ fontSize: 12.5 }}>{cust.email}</div></> : <span className="muted">No guest chosen yet</span>}</div>
           <div className="sumrow"><span className="sub">Subtotal</span><span className="num">{money(totals.sub, d.currency)}</span></div>
           {Number(d.tax_pct) > 0 && <div className="sumrow"><span className="sub">Tax ({d.tax_pct}%)</span><span className="num">{money(totals.tax, d.currency)}</span></div>}
           <div className="sumrow total"><span>Total</span><span className="num">{money(totals.total, d.currency)}</span></div>
           {d.currency !== 'INR' && <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>≈ {inr0(totals.total * fx(d.currency))} at reference rate {fx(d.currency)}</div>}
-          <div style={{ marginTop: 16 }}><Thread currency={d.currency} money={money} items={d.instalments.map((s, k) => ({ label: s.label, amount: totals.inst[k], sub: `${s.due_date ? fd(s.due_date) : 'No due date'} · ${Number(s.pct) || 0}%` }))} /></div>
-          <p className="muted" style={{ fontSize: 12.5, marginTop: 12 }}>One payment link covers the whole schedule. Your customer pays the next instalment or the full balance.</p>
+          <div style={{ marginTop: 16 }}><Thread currency={d.currency} money={money} items={d.instalments.map((s, k) => ({ label: s.label, amount: totals.inst[k], sub: `${s.due_date ? fd(s.due_date) : 'No due date'} · ${totals.pcts[k]}%` }))} /></div>
+          <p className="muted" style={{ fontSize: 12.5, marginTop: 12 }}>One payment link opens the invoice with a pay button for each schedule.</p>
         </div></aside>
       </div>
-      {newCust && <CustomerModal onClose={() => setNewCust(false)} onSaved={(c) => { setNewCust(false); reload(); setD((p) => ({ ...p, customer_id: c.id, currency: c.currency })); toast(`${c.name} added`); }} />}
+      {newCust && <CustomerModal initial={newCust} onClose={() => setNewCust(null)} onSaved={(c) => { setNewCust(null); reload(); setD((p) => ({ ...p, customer_id: c.id, currency: c.currency })); toast(`${c.name} added`); }} />}
     </>
+  );
+}
+
+// Search guests by email (or name / company). If nobody matches, offer to add a new guest with that email.
+function GuestPicker({ customers, value, onPick, onNew }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', close); return () => document.removeEventListener('mousedown', close);
+  }, []);
+  const sel = customers.find((c) => c.id === value);
+  if (sel) {
+    return (
+      <div className="gpick-sel">
+        <div className="grow"><b>{sel.name}</b><div className="muted" style={{ fontSize: 12.5 }}>{[sel.email, sel.company, [sel.city, sel.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</div></div>
+        <button type="button" className="btn sm ghost" onClick={() => { onPick(null); setQ(''); setOpen(true); }}>Change</button>
+      </div>
+    );
+  }
+  const ql = q.trim().toLowerCase();
+  const hits = ql ? customers.filter((c) => `${c.email} ${c.name} ${c.company || ''}`.toLowerCase().includes(ql)).slice(0, 8) : customers.slice(0, 8);
+  const isEmail = /^\S+@\S+\.\S+$/.test(q.trim());
+  const exact = customers.some((c) => c.email.trim().toLowerCase() === ql);
+  return (
+    <div className="gpick" ref={box}>
+      <input className="in" id="b-cust" type="search" autoComplete="off" placeholder="Search guest by email" value={q}
+        onFocus={() => setOpen(true)} onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (hits[0]) onPick(hits[0]); else if (isEmail) onNew(q.trim()); } }} />
+      {open && (
+        <div className="gpick-list" role="listbox">
+          {hits.map((c) => (
+            <button type="button" role="option" key={c.id} onClick={() => { onPick(c); setOpen(false); }}>
+              <b>{c.email}</b><span>{[c.name, c.company].filter(Boolean).join(' · ')} · {c.currency}</span></button>
+          ))}
+          {hits.length === 0 && <div className="gpick-empty">{ql ? 'No guest with this email.' : 'No guests yet.'}</div>}
+          {!exact && <button type="button" className="gpick-new" onClick={() => { setOpen(false); onNew(isEmail ? q.trim() : ''); }}>+ Add new guest{isEmail ? ` with ${q.trim()}` : ''}</button>}
+        </div>
+      )}
+    </div>
   );
 }
