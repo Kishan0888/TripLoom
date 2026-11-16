@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase, must } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
@@ -12,17 +12,22 @@ const PRESETS = ['100', '30,70', '50,50', '20,40,40'];
 const sched = (k) => `Schedule #${k + 1}`;
 
 export default function InvoiceNew() {
-  const { org, base, refreshCounts } = useOrg();
+  const { org, base, refreshCounts, can } = useOrg();
+  const { id: editId } = useParams(); // set when editing an existing invoice (/invoices/:id/edit)
   const nav = useNavigate();
   const toast = useToast();
   const { data, loading, reload } = useLoad(async () => {
-    const [cs, items, fx] = await Promise.all([
+    const [cs, items, fx, inv, lines, inst] = await Promise.all([
       supabase.from('customers').select('*').eq('org_id', org.id).order('name'),
       supabase.from('items').select('*').eq('org_id', org.id).eq('active', true).order('category').order('name'),
       supabase.from('fx_rates').select('*'),
+      editId ? supabase.from('invoice_summary').select('*').eq('id', editId).single() : null,
+      editId ? supabase.from('invoice_lines').select('*').eq('invoice_id', editId).order('position') : null,
+      editId ? supabase.from('instalments').select('*').eq('invoice_id', editId).order('position') : null,
     ]);
-    return { cs: must(cs), items: must(items), fx: Object.fromEntries(must(fx).map((r) => [r.currency, Number(r.rate_to_inr)])) };
-  }, [org.id]);
+    return { cs: must(cs), items: must(items), fx: Object.fromEntries(must(fx).map((r) => [r.currency, Number(r.rate_to_inr)])),
+      inv: inv ? must(inv) : null, lines: lines ? must(lines) : [], inst: inst ? must(inst) : [] };
+  }, [org.id, editId]);
   const t = today();
   const [d, setD] = useState({ customer_id: '', currency: 'USD', tax_pct: 0, notes: '', schedule_by: 'percent',
     lines: [{ description: '', qty: 1, rate: 0 }],
@@ -30,6 +35,23 @@ export default function InvoiceNew() {
   const [errs, setErrs] = useState([]);
   const [busy, setBusy] = useState(false);
   const [newCust, setNewCust] = useState(null);
+  const [filled, setFilled] = useState(!editId);
+  const editing = data?.inv || null;
+  const paidSoFar = Number(editing?.paid || 0);
+  const locked = paidSoFar > 0.005; // money received: guest and currency can't change
+  const editBlock = !editing ? '' : editing.status === 'cancelled' ? 'Cancelled invoices can’t be edited.'
+    : editing.display_status === 'paid' ? 'This invoice is paid in full, so it can’t be edited.'
+    : editing.status === 'sent' && !can(['owner', 'accounts']) ? 'Only owners and accounts can edit a sent invoice.' : '';
+  const editable = !editBlock;
+  useEffect(() => {
+    if (!editId || filled || !data?.inv) return;
+    const byAmount = data.inst.some((s) => s.amount != null);
+    setD({ customer_id: data.inv.customer_id, currency: data.inv.currency, tax_pct: Number(data.inv.tax_pct) || 0, notes: data.inv.notes || '',
+      schedule_by: byAmount ? 'amount' : 'percent',
+      lines: data.lines.map((l) => ({ description: l.description, qty: Number(l.qty), rate: Number(l.rate) })),
+      instalments: data.inst.map((s) => ({ label: s.label, pct: Number(s.pct), amount: s.amount != null ? Number(s.amount) : '', due_date: s.due_date })) });
+    setFilled(true);
+  }, [editId, filled, data]);
 
   const totals = useMemo(() => {
     const sub = d.lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
@@ -46,7 +68,7 @@ export default function InvoiceNew() {
       amtSum: r2(d.instalments.reduce((a, s) => a + (Number(s.amount) || 0), 0)) };
   }, [d]);
 
-  if (loading && !data) return <Loading />;
+  if ((loading && !data) || (editId && !filled)) return <Loading />;
   const cust = data.cs.find((c) => c.id === d.customer_id);
   const fx = (c) => (c === 'INR' ? 1 : data.fx[c] || 1);
   const upd = (k, v) => setD((p) => ({ ...p, [k]: v }));
@@ -90,6 +112,23 @@ export default function InvoiceNew() {
     if (d.instalments.some((s) => !s.due_date)) e.push('Give every schedule a due date.');
     return e;
   }
+  async function saveEdit(email) {
+    const e = validate();
+    if (paidSoFar > 0.005 && totals.total < paidSoFar - 0.005) e.push(`The new total can’t be less than the ${money(paidSoFar, d.currency)} already paid.`);
+    setErrs(e); if (e.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    setBusy(true);
+    const lines = d.lines.filter((l) => l.description.trim() && l.qty * l.rate > 0).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), rate: Number(l.rate) }));
+    const { error } = await supabase.rpc('update_invoice', { p_invoice: editId, p: { customer_id: d.customer_id, currency: d.currency, tax_pct: d.tax_pct, notes: d.notes,
+      schedule_by: d.schedule_by, lines,
+      instalments: d.instalments.map((s, k) => ({ label: s.label || sched(k), pct: Number(s.pct), amount: byAmt ? Number(s.amount) || 0 : undefined, due_date: s.due_date || addDays(t, 30) })) } });
+    if (error) { setBusy(false); setErrs([error.message]); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (email) {
+      const r = await emailInvoice(editId, 'invoice');
+      toast(r.sent ? `Invoice updated and emailed to ${r.to}` : r.reason === 'not_configured' ? 'Invoice updated. Set up Settings → Email to email invoices automatically.' : `Invoice updated, but the email wasn’t sent: ${r.error}`);
+    } else toast('Invoice updated');
+    setBusy(false);
+    refreshCounts(); nav(`${base}/invoices/${editId}`);
+  }
   async function save(send) {
     const e = send ? validate() : (!d.customer_id ? ['Choose a customer before saving a draft.'] : []);
     setErrs(e); if (e.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -113,17 +152,27 @@ export default function InvoiceNew() {
   return (
     <>
       <div className="pagehead">
-        <div><Link className="crumb" to={`${base}/invoices`}>← Invoices</Link><h1>New invoice</h1></div>
-        <div className="actions"><Link className="btn ghost" to={`${base}/invoices`}>Discard</Link><button className="btn" onClick={() => save(false)} disabled={busy}>Save draft</button><button className="btn primary" onClick={() => save(true)} disabled={busy}>{busy ? 'Saving…' : 'Create & send'}</button></div>
+        {editId ? <>
+          <div><Link className="crumb" to={`${base}/invoices/${editId}`}>← {editing?.number || 'Invoice'}</Link><h1>Edit invoice</h1></div>
+          <div className="actions"><Link className="btn ghost" to={`${base}/invoices/${editId}`}>Cancel</Link>
+            {editing?.status === 'sent'
+              ? <><button className="btn" onClick={() => saveEdit(false)} disabled={busy || !editable}>Save changes</button><button className="btn primary" onClick={() => saveEdit(true)} disabled={busy || !editable}>{busy ? 'Saving…' : 'Save & email guest'}</button></>
+              : <button className="btn primary" onClick={() => saveEdit(false)} disabled={busy || !editable}>{busy ? 'Saving…' : 'Save changes'}</button>}</div>
+        </> : <>
+          <div><Link className="crumb" to={`${base}/invoices`}>← Invoices</Link><h1>New invoice</h1></div>
+          <div className="actions"><Link className="btn ghost" to={`${base}/invoices`}>Discard</Link><button className="btn" onClick={() => save(false)} disabled={busy}>Save draft</button><button className="btn primary" onClick={() => save(true)} disabled={busy}>{busy ? 'Saving…' : 'Create & send'}</button></div>
+        </>}
       </div>
+      {editId && editing && !editable && <div className="alert warn" style={{ marginBottom: 16 }}>{editBlock}</div>}
+      {editId && editing && editable && editing.status === 'sent' && <div className={`alert ${locked ? 'warn' : 'ok'}`} style={{ marginBottom: 16 }}>The invoice number and payment link stay the same, and changes show on the payment link straight away.{locked && ` ${money(paidSoFar, d.currency)} has already been paid, so the guest and currency are locked.`}</div>}
       {errs.length > 0 && <div className="alert bad">{errs.map((x) => <div key={x}>{x}</div>)}</div>}
       <div className="builder">
         <div className="bmain">
           <section className="card"><div className="card-h"><h2>Guest</h2><button className="link" onClick={() => setNewCust({})}>+ New guest</button></div>
             <div className="fgrid">
-              <Field label="Search by email" id="b-cust" span><GuestPicker customers={data.cs} value={d.customer_id}
+              <Field label="Search by email" id="b-cust" span><GuestPicker customers={data.cs} value={d.customer_id} locked={locked}
                 onPick={(c) => setD((p) => ({ ...p, customer_id: c?.id || '', currency: c?.currency || p.currency }))} onNew={(email) => setNewCust({ email })} /></Field>
-              <Field label="Invoice currency" id="b-cur" hint="The guest pays in this currency. You receive INR."><select className="in" id="b-cur" value={d.currency} onChange={(e) => upd('currency', e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+              <Field label="Invoice currency" id="b-cur" hint="The guest pays in this currency. You receive INR."><select className="in" id="b-cur" value={d.currency} disabled={locked} onChange={(e) => upd('currency', e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
             </div>
           </section>
           <section className="card"><div className="card-h"><h2>Services</h2></div>
@@ -192,7 +241,7 @@ export default function InvoiceNew() {
 }
 
 // Search guests by email (or name / company). If nobody matches, offer to add a new guest with that email.
-function GuestPicker({ customers, value, onPick, onNew }) {
+function GuestPicker({ customers, value, onPick, onNew, locked }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const box = useRef(null);
@@ -205,7 +254,7 @@ function GuestPicker({ customers, value, onPick, onNew }) {
     return (
       <div className="gpick-sel">
         <div className="grow"><b>{sel.name}</b><div className="muted" style={{ fontSize: 12.5 }}>{[sel.email, sel.company, [sel.city, sel.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</div></div>
-        <button type="button" className="btn sm ghost" onClick={() => { onPick(null); setQ(''); setOpen(true); }}>Change</button>
+        {!locked && <button type="button" className="btn sm ghost" onClick={() => { onPick(null); setQ(''); setOpen(true); }}>Change</button>}
       </div>
     );
   }

@@ -60,7 +60,7 @@ Owners connect one or more gateways in **Settings → Payment gateway**. Each in
 | Cashfree | App ID, Secret key | Order status fetched from Cashfree (`PAID`) |
 | PayPal | Client ID, Client secret | Order captured on return (`COMPLETED`) |
 | Stripe | Secret key | Checkout Session fetched (`payment_status = paid`) |
-| American Express | Gateway host, Merchant ID, API password | Hosted Checkout (Mastercard Gateway platform, API v100); order retrieved from the gateway (`result = SUCCESS`, captured amount) |
+| American Express | Gateway host (India: `gateway.americanexpress.co.in`), Merchant ID, API password from Merchant Manager → Admin → Integration Settings (same for Hosted and Direct API accounts) | Hosted Checkout (Mastercard Gateway platform, API v100); order retrieved from the gateway (`result = SUCCESS`, captured amount) |
 | ICICI Bank (Eazypay) | Merchant ID, Sub-merchant ID, Paymode, AES key | AES-encrypted request; response signature (`RS`, SHA-512) checked, `Response Code = E000` and amount must match. ICICI must register the return URL `…/gateway/return/icici` |
 | Custom | Payment page URL with placeholders | Signed webhook (`X-TravoCloud-Signature`, HMAC-SHA256) or "Record payment" on the invoice |
 
@@ -107,3 +107,10 @@ The website's demo form and the pricing-page popup save to `demo_requests` and c
 - Guests (customers) are unique by email within an organisation (`customers_org_email_key`). The new-invoice screen searches guests by email and offers to add a new one, with company, address, city, state, country, ZIP and tax/VAT ID. Country and state are dropdowns (`country-region-data`).
 - A payment schedule can be set by **percentage** or by **amount** (`instalments.amount`); new invoices start with one "Schedule #1" for 100%.
 - Invoice statuses shown: Draft, Unpaid, Partially paid, Paid, Cancelled. Overdue is shown on the due date.
+
+## Editing invoices
+
+Invoices can be edited from the invoice page (**Edit**), via `update_invoice(p_invoice, p)`. The invoice number and payment link stay the same, and the change is written to the activity timeline (e.g. "currency GBP → USD").
+- Drafts: any team member. Sent invoices: owner or accounts. Paid in full or cancelled: not editable.
+- Once a payment has been received, the guest and currency are locked and the new total can't be below the amount paid.
+- Blocked for 20 minutes after a payment is started on the invoice, so an in-flight payment isn't affected.

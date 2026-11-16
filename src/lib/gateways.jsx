@@ -80,13 +80,13 @@ export const PROVIDERS = {
   amex: {
     name: 'American Express', mark: 'AMEX', color: '#016fd0',
     blurb: 'Amex cards (and other cards enabled on your account) on the American Express Payment Gateway’s hosted checkout.',
-    where: 'From your American Express Payment Gateway onboarding: the gateway host, your Merchant ID, and an API password (Merchant Administration → Admin → Integration Settings → generate the API password).',
+    where: 'Sign in to American Express Merchant Manager (in India: gateway.americanexpress.co.in) → Admin → Integration Settings, and generate an API password. You need the gateway host, your Merchant ID and that API password. These are the same whether your account is set up for Hosted Checkout or Direct API; TravoCloud uses the hosted payment page, so card details never touch TravoCloud.',
     currencies: ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'AED', 'SGD', 'CAD'], fee: 3,
     fields: [
-      { k: 'host', label: 'Gateway host', required: true, ph: 'e.g. gateway-na.americanexpress.com', hint: 'The address of your American Express Payment Gateway (shown in your onboarding email).',
-        pattern: /^(https?:\/\/)?([a-z0-9-]+\.)*(americanexpress\.com|gateway\.mastercard\.com)\/?$/i, patternMsg: 'The gateway host ends with americanexpress.com, e.g. gateway-na.americanexpress.com.' },
-      { k: 'merchant_id', label: 'Merchant ID', required: true, ph: 'e.g. TEST9800123456 or 9800123456' },
-      { k: 'api_password', label: 'API password', secret: true, required: true },
+      { k: 'host', label: 'Gateway host', required: true, ph: 'gateway.americanexpress.co.in', hint: 'The address you sign in to Merchant Manager at. In India this is gateway.americanexpress.co.in.',
+        pattern: /^(https?:\/\/)?([a-z0-9-]+\.)*(americanexpress\.com|americanexpress\.co\.in|gateway\.mastercard\.com)\/?$/i, patternMsg: 'Use your American Express gateway address, e.g. gateway.americanexpress.co.in.' },
+      { k: 'merchant_id', label: 'Merchant ID', required: true, ph: 'e.g. TEST9800123456 or 9800123456', hint: 'Shown in Merchant Manager. Not the Client ID or Operator ID you sign in with.' },
+      { k: 'api_password', label: 'API password', secret: true, required: true, hint: 'From Admin → Integration Settings. Not your sign-in password, and not a key ID/key secret.' },
     ],
     urls: [],
     envNote: 'In Test use your TEST merchant ID (it starts with TEST); in Live use your live merchant ID. Payments are confirmed with the gateway before they are recorded.',

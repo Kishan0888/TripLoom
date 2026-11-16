@@ -75,6 +75,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="invoices" element={<Invoices />} />
         <Route path="invoices/new" element={<InvoiceNew />} />
+        <Route path="invoices/:id/edit" element={<InvoiceNew key="edit" />} />
         <Route path="invoices/:id" element={<InvoiceDetail />} />
         <Route path="customers" element={<Customers />} />
         <Route path="payments" element={<Payments />} />

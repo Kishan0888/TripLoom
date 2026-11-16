@@ -68,7 +68,7 @@ const eazyMsg = (code: string) => EAZY_CODES[code] ?? (code ? `ICICI Bank respon
 // American Express Payment Gateway (Mastercard Gateway platform). Only the gateway's own hosts are allowed.
 function mpgsHost(h: unknown) {
   const host = String(h ?? "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
-  if (!/(^|\.)(americanexpress\.com|gateway\.mastercard\.com)$/.test(host)) throw new Error("American Express: the gateway host is not valid. Use the host from your onboarding, e.g. gateway-na.americanexpress.com");
+  if (!/(^|\.)(americanexpress\.com|americanexpress\.co\.in|gateway\.mastercard\.com)$/.test(host)) throw new Error("American Express: the gateway host is not valid. Use the host from your onboarding, e.g. gateway.americanexpress.co.in");
   return `https://${host}`;
 }
 const MPGS_V = "100";
