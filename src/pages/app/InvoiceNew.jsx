@@ -164,7 +164,7 @@ export default function InvoiceNew() {
         </>}
       </div>
       {editId && editing && !editable && <div className="alert warn" style={{ marginBottom: 16 }}>{editBlock}</div>}
-      {editId && editing && editable && editing.status === 'sent' && <div className={`alert ${locked ? 'warn' : 'ok'}`} style={{ marginBottom: 16 }}>The invoice number and payment link stay the same, and changes show on the payment link straight away.{locked && ` ${money(paidSoFar, d.currency)} has already been paid, so the guest and currency are locked.`}</div>}
+      {editId && editing && editable && editing.status === 'sent' && <div className={`alert ${locked ? 'warn' : 'info'}`} style={{ marginBottom: 16 }}>The invoice number and payment link stay the same, and changes show on the payment link straight away.{locked && ` ${money(paidSoFar, d.currency)} has already been paid, so the guest and currency are locked.`}</div>}
       {errs.length > 0 && <div className="alert bad">{errs.map((x) => <div key={x}>{x}</div>)}</div>}
       <div className="builder">
         <div className="bmain">
