@@ -60,7 +60,7 @@ Owners connect one or more gateways in **Settings → Payment gateway**. Each in
 | Cashfree | App ID, Secret key | Order status fetched from Cashfree (`PAID`) |
 | PayPal | Client ID, Client secret | Order captured on return (`COMPLETED`) |
 | Stripe | Secret key | Checkout Session fetched (`payment_status = paid`) |
-| American Express | Gateway host (India: `gateway.americanexpress.co.in`), Merchant ID, API password from Merchant Manager → Admin → Integration Settings (same for Hosted and Direct API accounts) | Hosted Checkout (Mastercard Gateway platform, API v100); order retrieved from the gateway (`result = SUCCESS`, captured amount) |
+| American Express | Gateway host (India: `gateway.americanexpress.co.in`), Merchant ID, API password from Merchant Manager → Admin → Integration Settings (same for Hosted and Direct API accounts) | Hosted Checkout (Mastercard Gateway platform, API v70, as in the AMEX India kit): Authorize, then the order is retrieved; captured only when 3-D Secure ECI is `05` (PARes/VERes `Y`), otherwise the authorisation is voided and the attempt logged as declined. Capture must return `APPROVED` / `CAPTURED` / `SUCCESS` |
 | ICICI Bank (Eazypay) | Merchant ID, Sub-merchant ID, Paymode, AES key | AES-encrypted request; response signature (`RS`, SHA-512) checked, `Response Code = E000` and amount must match. ICICI must register the return URL `…/gateway/return/icici` |
 | Custom | Payment page URL with placeholders | Signed webhook (`X-TravoCloud-Signature`, HMAC-SHA256) or "Record payment" on the invoice |
 

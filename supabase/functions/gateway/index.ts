@@ -71,7 +71,20 @@ function mpgsHost(h: unknown) {
   if (!/(^|\.)(americanexpress\.com|americanexpress\.co\.in|gateway\.mastercard\.com)$/.test(host)) throw new Error("American Express: the gateway host is not valid. Use the host from your onboarding, e.g. gateway.americanexpress.co.in");
   return `https://${host}`;
 }
-const MPGS_V = "100";
+// AMEX India documents Hosted Checkout on API version 70 (Authorize, then Capture).
+const MPGS_V = "70";
+// AMEX rule: capture only fully authenticated 3-D Secure (SafeKey) payments: ECI 05 (+ PARes Y / VERes Y for 3DS1, transactionStatus Y for 3DS2).
+function amexSecure(o: any) {
+  const txs: any[] = Array.isArray(o.transaction) ? o.transaction : [];
+  const srcs = [o.authentication, ...txs.map((t) => t.authentication), ...txs.map((t) => t["3DSecure"])].filter(Boolean);
+  const pick = (f: (a: any) => any) => { for (const a of srcs) { const v = f(a); if (v !== undefined && v !== null && v !== "") return String(v); } return null; };
+  const eci = pick((a) => a.acsEci ?? a["3ds"]?.acsEci ?? a["3ds1"]?.acsEci ?? a["3ds2"]?.acsEci);
+  const pares = pick((a) => a.paResStatus ?? a["3ds1"]?.paResStatus);
+  const veres = pick((a) => a.veResEnrolled ?? a["3ds1"]?.veResEnrolled);
+  const ds2 = pick((a) => a["3ds2"]?.transactionStatus);
+  const ok = eci === "05" && (pares === null || pares === "Y") && (veres === null || veres === "Y") && (ds2 === null || ds2 === "Y");
+  return { ok, eci, why: eci === null ? "the gateway returned no 3-D Secure result" : eci !== "05" ? `ECI ${eci} (only ECI 05 is accepted)` : "3-D Secure authentication was not completed" };
+}
 
 type Ctx = { order: any; acct: any; token: string };
 async function loadOrder(orderId: string | null | undefined): Promise<Ctx | null> {
@@ -213,8 +226,8 @@ async function initiate(req: Request) {
       try { host = mpgsHost(pub.host); } catch (e) { return await startFail(String((e as Error).message), null); }
       const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/session`, { method: "POST",
         headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" },
-        body: JSON.stringify({ apiOperation: "INITIATE_CHECKOUT", checkoutMode: "WEBSITE",
-          interaction: { operation: "PURCHASE", returnUrl: ret, cancelUrl: `${ret}&cancel=1`, merchant: { name: org.name.slice(0, 40) } },
+        body: JSON.stringify({ apiOperation: "INITIATE_CHECKOUT",
+          interaction: { operation: "AUTHORIZE", returnUrl: ret, cancelUrl: `${ret}&cancel=1`, merchant: { name: org.name.slice(0, 40) } },
           order: { id: orderId, amount: amount.toFixed(2), currency: inv.currency, description: desc } }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.result === "ERROR" || !j.session?.id) return await startFail(`American Express: ${j.error?.explanation ?? j.error?.cause ?? "could not start checkout"}`, j);
@@ -396,23 +409,51 @@ async function handleReturn(provider: string, req: Request, url: URL) {
       return back(ctx, "success");
     }
     case "amex": {
+      // Authorize -> check 3-D Secure (ECI 05) -> Capture; anything else is voided and logged as declined.
       const host = mpgsHost(pub.host);
-      const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/order/${encodeURIComponent(ctx.order.order_id)}`,
-        { headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password) } });
+      const auth = { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" };
+      const orderUrl = `${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/order/${encodeURIComponent(ctx.order.order_id)}`;
+      const r = await fetch(orderUrl, { headers: auth });
       const o = await r.json().catch(() => ({}));
-      const txs = Array.isArray(o.transaction) ? o.transaction : [];
-      const tx = txs[txs.length - 1];
+      const txs: any[] = Array.isArray(o.transaction) ? o.transaction : [];
       const card = o.sourceOfFunds?.provided?.card;
-      const method = card ? `${card.brand ?? "Card"} ••${String(card.number ?? "").slice(-4)}`.trim() : "American Express";
-      const captured = Number(o.totalCapturedAmount ?? 0);
-      if (r.ok && o.result === "SUCCESS" && captured > 0) {
+      const method = card ? `${card.brand ?? "Card"} \u2022\u2022${String(card.number ?? "").slice(-4)}`.trim() : "American Express";
+      const last = txs[txs.length - 1];
+      const reasonOf = (t: any) => t?.response?.acquirerMessage?.trim() || t?.response?.gatewayCode || o.error?.explanation || `Order status: ${o.status ?? "unknown"}`;
+      if (r.ok && o.result === "SUCCESS" && Number(o.totalCapturedAmount ?? 0) > 0) { // already captured (e.g. a repeated return)
         await mark(ctx, "paid", o);
-        await record(ctx, captured, tx?.transaction?.receipt || tx?.transaction?.id || null, method, o);
+        const cap = txs.filter((t) => t.transaction?.type === "CAPTURE").pop() ?? last;
+        await record(ctx, Number(o.totalCapturedAmount), cap?.transaction?.receipt || cap?.transaction?.id || null, method, o);
         return back(ctx, "success");
       }
-      await mark(ctx, "failed", o);
-      await logFail(ctx, "failed", tx?.response?.acquirerMessage || tx?.response?.gatewayCode || o.error?.explanation || `Order status: ${o.status ?? "unknown"}`,
-        card ? method : null, tx?.transaction?.receipt || null, o, `amex:${ctx.order.order_id}:${tx?.transaction?.id ?? "x"}`);
+      const authTx = txs.filter((t) => t.transaction?.type === "AUTHORIZATION" && t.result === "SUCCESS" && t.response?.gatewayCode === "APPROVED").pop();
+      if (!r.ok || !authTx) {
+        await mark(ctx, "failed", o);
+        await logFail(ctx, "failed", reasonOf(last), card ? method : null, last?.transaction?.receipt || null, o, `amex:${ctx.order.order_id}:${last?.transaction?.id ?? "x"}`);
+        return back(ctx, "failed");
+      }
+      const amt = Number(o.totalAuthorizedAmount ?? authTx.transaction?.amount ?? ctx.order.amount);
+      const secure = amexSecure(o);
+      if (!secure.ok) {
+        const v = await fetch(`${orderUrl}/transaction/void-1`, { method: "PUT", headers: auth,
+          body: JSON.stringify({ apiOperation: "VOID", transaction: { targetTransactionId: authTx.transaction.id } }) });
+        const vj = await v.json().catch(() => ({}));
+        await mark(ctx, "declined", { order: o, void: vj });
+        await logFail(ctx, "failed", `Declined: card not fully authenticated, ${secure.why}. The authorisation was ${vj.result === "SUCCESS" ? "voided" : "NOT voided, please void it in Merchant Manager"}.`,
+          method, authTx.transaction?.receipt || null, { order: o, void: vj }, `amex:${ctx.order.order_id}:eci`);
+        return back(ctx, "failed");
+      }
+      const c = await fetch(`${orderUrl}/transaction/capture-1`, { method: "PUT", headers: auth,
+        body: JSON.stringify({ apiOperation: "CAPTURE", transaction: { amount: amt.toFixed(2), currency: o.currency ?? ctx.order.currency } }) });
+      const cj = await c.json().catch(() => ({}));
+      if (c.ok && cj.result === "SUCCESS" && cj.response?.gatewayCode === "APPROVED" && cj.order?.status === "CAPTURED") {
+        await mark(ctx, "paid", { order: o, capture: cj });
+        await record(ctx, Number(cj.order?.totalCapturedAmount ?? amt), cj.transaction?.receipt || authTx.transaction?.receipt || cj.transaction?.id || null, method, { order: o, capture: cj });
+        return back(ctx, "success");
+      }
+      await mark(ctx, "capture_failed", { order: o, capture: cj });
+      await logFail(ctx, "failed", `Authorised but the capture failed: ${cj.response?.acquirerMessage?.trim() || cj.response?.gatewayCode || cj.error?.explanation || "no response"}. Check Merchant Manager before following up.`,
+        method, authTx.transaction?.receipt || null, { order: o, capture: cj }, `amex:${ctx.order.order_id}:capture`);
       return back(ctx, "failed");
     }
     case "icici": {
