@@ -3,10 +3,14 @@
 //   test_smtp     { org_id }                                             organisation owner (emails the caller)
 //   test_platform {}                                                    platform admin (emails the caller)
 //   notify_lead   { id }                                                public; emails a just-submitted website request to sales, once
+//   payment_event { payment_id | failure_id, origin }                   public; emails the guest about a payment that just succeeded,
+//                 failed or was cancelled. Checked against the database: recent events only, each emailed once.
+// The team member who created the invoice is copied (CC) on invoice, reminder and payment emails.
+// Draft and cancelled invoices are never emailed.
 // Organisation emails go out through that organisation's own SMTP mailbox. Supabase blocks ports 25 and 587, so 465 (SSL) or 2525 is used.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import nodemailer from "npm:nodemailer@6.9.14";
-import { invoiceEmail, reminderEmail, testEmail, leadEmail } from "./emails.ts";
+import { invoiceEmail, reminderEmail, testEmail, leadEmail, paymentEmail } from "./emails.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -56,6 +60,18 @@ async function roleIn(orgId: string, userId: string) {
   return data && (data as any).organizations?.status === "active" ? (data as any).role as string : null;
 }
 
+// Email address of the team member who created the invoice (copied on the guest's emails); null if unknown or same as the guest.
+async function creatorCc(invoiceId: string, guestEmail?: string | null) {
+  try {
+    const { data: row } = await db.from("invoices").select("created_by").eq("id", invoiceId).maybeSingle();
+    if (!row?.created_by) return null;
+    const { data } = await db.auth.admin.getUserById(row.created_by);
+    const e = data?.user?.email?.trim();
+    if (!e || (guestEmail && e.toLowerCase() === guestEmail.trim().toLowerCase())) return null;
+    return e;
+  } catch { return null; }
+}
+
 /* ---------- invoice and reminder emails ---------- */
 async function sendInvoice(req: Request, body: any) {
   const user = await caller(req);
@@ -84,26 +100,96 @@ async function sendInvoice(req: Request, body: any) {
   const next = (inst ?? []).find((s: any) => s.status !== "paid");
   const payUrl = `${safeOrigin(body.origin)}/p/${inv.public_token}`;
   const mail = kind === "reminder" ? reminderEmail(org, inv, cust.name, next, payUrl, istToday()) : invoiceEmail(org, inv, cust.name, next, payUrl);
+  const cc = await creatorCc(inv.id, cust.email);
   try {
     await transport(smtp).sendMail({
-      from: { name: smtp.from_name || org.name, address: smtp.from_email }, to: { name: cust.name, address: cust.email },
+      from: { name: smtp.from_name || org.name, address: smtp.from_email }, to: { name: cust.name, address: cust.email }, ...(cc ? { cc } : {}),
       replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text,
     });
   } catch (e) {
     const err = friendly(e);
     await Promise.all([
-      db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, status: "failed", error: err, actor: user.id }),
+      db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, cc_email: cc, status: "failed", error: err, actor: user.id }),
       db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${kind === "reminder" ? "Reminder" : "Invoice"} email to ${cust.email} failed: ${err}`, actor: user.id }),
       db.from("smtp_configs").update({ last_error: err }).eq("org_id", inv.org_id),
     ]);
     return json({ sent: false, reason: "failed", error: err });
   }
   await Promise.all([
-    db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, status: "sent", actor: user.id }),
-    db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${kind === "reminder" ? "Payment reminder" : "Invoice"} emailed to ${cust.email}`, actor: user.id }),
+    db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, cc_email: cc, status: "sent", actor: user.id }),
+    db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${kind === "reminder" ? "Payment reminder" : "Invoice"} emailed to ${cust.email}${cc ? ` (cc ${cc})` : ""}`, actor: user.id }),
     db.from("smtp_configs").update({ last_error: null, verified_at: smtp.verified_at ?? new Date().toISOString() }).eq("org_id", inv.org_id),
   ]);
-  return json({ sent: true, to: cust.email });
+  return json({ sent: true, to: cust.email, cc });
+}
+
+/* ---------- payment result emails (success, failed, cancelled) ---------- */
+// The logged reason can carry notes meant for the operator (e.g. "check Merchant Manager"); the guest only sees the rest.
+function guestReason(r: string | null) {
+  if (!r) return null;
+  const keep = String(r).split(/(?<=\.)\s+/).filter((x) => !/merchant manager|dashboard|following up|voided|void it|signature|could not be verified|confirmed with the gateway/i.test(x));
+  const out = keep.join(" ").trim();
+  return out || null;
+}
+async function paymentEvent(body: any) {
+  const isId = (v: unknown) => /^[0-9a-f-]{36}$/i.test(String(v ?? ""));
+  const since = new Date(Date.now() - 30 * 60 * 1000).toISOString(); // only events from the last 30 minutes
+  let ev: { id: string; invoice_id: string; org_id: string; kind: "payment_success" | "payment_failed" | "payment_cancelled";
+    amount: number | null; currency: string | null; method: string | null; ref: string | null; reason: string | null; at: string } | null = null;
+  if (isId(body.payment_id)) {
+    const { data: p } = await db.from("payments").select("*").eq("id", body.payment_id).eq("status", "success").gte("created_at", since).maybeSingle();
+    if (p && p.gateway !== "manual") ev = { id: p.id, invoice_id: p.invoice_id, org_id: p.org_id, kind: "payment_success", amount: Number(p.amount), currency: p.currency,
+      method: p.method, ref: p.tracking_id, reason: null, at: p.paid_at };
+  } else if (isId(body.failure_id)) {
+    const { data: f } = await db.from("payment_failures").select("*").eq("id", body.failure_id).gte("created_at", since).maybeSingle();
+    // attempts that never reached the payment page (gateway set-up problems) are not emailed to the guest
+    if (f && !String(f.dedupe_key ?? "").endsWith(":start")) ev = { id: f.id, invoice_id: f.invoice_id, org_id: f.org_id,
+      kind: f.status === "cancelled" ? "payment_cancelled" : "payment_failed", amount: f.amount === null ? null : Number(f.amount), currency: f.currency,
+      method: f.method, ref: f.gateway_ref, reason: guestReason(f.reason), at: f.created_at };
+  }
+  if (!ev) return json({ ok: true, sent: false });
+
+  const { data: inv } = await db.from("invoice_summary").select("*").eq("id", ev.invoice_id).maybeSingle();
+  if (!inv || inv.status !== "sent") return json({ ok: true, sent: false }); // drafts and cancelled invoices: no email
+  const [{ data: org }, { data: smtp }, { data: cust }, { data: inst }] = await Promise.all([
+    db.from("organizations").select("*").eq("id", inv.org_id).single(),
+    db.from("smtp_configs").select("*").eq("org_id", inv.org_id).maybeSingle(),
+    db.from("customers").select("name,email").eq("id", inv.customer_id).single(),
+    db.from("instalment_status").select("*").eq("invoice_id", inv.id).order("position"),
+  ]);
+  if (!org || org.status !== "active" || !smtp?.enabled || !cust?.email) return json({ ok: true, sent: false });
+
+  // claim the event first so the same payment or attempt is never emailed twice
+  const cc = await creatorCc(inv.id, cust.email);
+  const { data: claim, error: claimErr } = await db.from("email_log")
+    .insert({ org_id: inv.org_id, invoice_id: inv.id, kind: ev.kind, to_email: cust.email, cc_email: cc, ref_id: ev.id, status: "failed", error: "Sending…" })
+    .select("id").maybeSingle();
+  if (claimErr || !claim) return json({ ok: true, sent: false, reason: "already" });
+
+  const { data: gwo } = await db.from("gateway_orders").select("return_origin").eq("invoice_id", inv.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const payUrl = `${safeOrigin(body.origin || gwo?.return_origin)}/p/${inv.public_token}`;
+  const next = (inst ?? []).find((s: any) => s.status !== "paid");
+  const mail = paymentEmail(ev.kind, org, inv, cust.name, { amount: ev.amount, currency: ev.currency || inv.currency, method: ev.method, ref: ev.ref, reason: ev.reason, at: ev.at }, next, payUrl);
+  const label = { payment_success: "Payment receipt", payment_failed: "Failed-payment notice", payment_cancelled: "Cancelled-payment notice" }[ev.kind];
+  try {
+    await transport(smtp).sendMail({
+      from: { name: smtp.from_name || org.name, address: smtp.from_email }, to: { name: cust.name, address: cust.email }, ...(cc ? { cc } : {}),
+      replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text,
+    });
+  } catch (e) {
+    const err = friendly(e);
+    await Promise.all([
+      db.from("email_log").update({ error: err }).eq("id", claim.id),
+      db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${label} email to ${cust.email} failed: ${err}` }),
+      db.from("smtp_configs").update({ last_error: err }).eq("org_id", inv.org_id),
+    ]);
+    return json({ ok: true, sent: false, error: err });
+  }
+  await Promise.all([
+    db.from("email_log").update({ status: "sent", error: null }).eq("id", claim.id),
+    db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${label} emailed to ${cust.email}${cc ? ` (cc ${cc})` : ""}` }),
+  ]);
+  return json({ ok: true, sent: true });
 }
 
 /* ---------- test emails ---------- */
@@ -179,6 +265,7 @@ Deno.serve(async (req) => {
     if (body.action === "test_smtp") return await testSmtp(req, body);
     if (body.action === "test_platform") return await testPlatform(req);
     if (body.action === "notify_lead") return await notifyLead(body);
+    if (body.action === "payment_event") return await paymentEvent(body);
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
     console.error(e);

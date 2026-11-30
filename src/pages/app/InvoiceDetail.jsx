@@ -49,7 +49,7 @@ export default function InvoiceDetail() {
   const pc = Number(i.total) ? Math.min(100, (i.paid / i.total) * 100) : 0;
   const link = payLink(i.public_token);
   const events = [...act.map((a) => ({ date: a.created_at, text: a.text }))];
-  pays.forEach((p) => { if (p.credit_date) events.push({ date: p.credit_date + 'T12:00:00+05:30', text: `Bank credit of ${money(p.credit_amount, 'INR')} logged · UTR ${p.utr}` }); });
+  pays.forEach((p) => { if (p.credit_date) events.push({ date: p.credit_date + 'T12:00:00+05:30', text: `Bank credit of ${money(p.credit_amount, p.credit_currency || 'INR')} logged · UTR ${p.utr}` }); });
   if (!act.some((a) => /captured/i.test(a.text))) pays.forEach((p) => events.push({ date: p.paid_at, text: `Payment of ${money(p.amount, p.currency)} captured (${p.method})` }));
   events.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 

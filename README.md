@@ -94,6 +94,9 @@ The invoice page shows a **Transaction log** with every attempt: successful paym
 Owners connect their company mailbox in **Settings → Email** (SMTP). The `mailer` edge function (`supabase/functions/mailer`) then emails:
 - the invoice with its payment link and PDF link, on **Create & send**, **Send invoice** (drafts) and **Quick payment link**;
 - a payment reminder for the next unpaid instalment, on **Send reminder** (invoice page and dashboard).
+- a payment receipt, or a failed / cancelled payment notice, whenever the guest pays or tries to pay on the payment link (any gateway or demo checkout). The gateway function calls `mailer` (`payment_event`) with the new payment or failed-attempt id; the mailer only acts on events from the last 30 minutes and emails each one once (`email_log.ref_id`). Set-up errors before the payment page opens and payments recorded manually are not emailed.
+
+The team member who created the invoice is copied (CC) on all of these. Draft and cancelled invoices are never emailed.
 
 Every attempt is written to `email_log` and to the invoice's activity. SMTP passwords live in `smtp_configs`, which has no browser access.
 Supabase blocks outgoing ports 25 and 587, so mailboxes connect on **465 (SSL)** or **2525**. Gmail/Google Workspace (app password), Zoho, Hostinger, GoDaddy and Brevo work; Microsoft 365 (587 only) does not.
@@ -101,6 +104,10 @@ Supabase blocks outgoing ports 25 and 587, so mailboxes connect on **465 (SSL)**
 ## Website demo requests
 
 The website's demo form and the pricing-page popup save to `demo_requests` and call `mailer` (`notify_lead`) to email the request to **sales@travocloud.com** through TravoCloud's own mailbox. Set that mailbox up in the admin console under **Website leads**, where every request is also listed.
+
+## Reconciliation currency
+
+Bank credits are entered in the currency the guest paid in (`bank_credits.currency`, set automatically from the payment). The expected credit is `payment_details.net_amount`: the amount paid less the gateway fee, in that currency. Credits logged before this change were entered in INR and keep `currency = 'INR'`. The Payments page still shows INR equivalents for reporting.
 
 ## Guests and schedules
 

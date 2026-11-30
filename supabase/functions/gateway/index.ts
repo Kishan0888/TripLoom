@@ -7,6 +7,7 @@
 // Order IDs sent to gateways are numeric (YYMMDD + running number) from public.server_next_order_id().
 // Attempts that do not complete (declined, failed, cancelled) are written to public.payment_failures for the invoice.
 // Credentials are read from public.gateway_accounts with the service role; browsers never see secrets.
+// Each new successful payment and each newly logged failed/cancelled attempt is emailed to the guest (invoice creator in CC) by the mailer.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { createHash, createHmac, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -102,24 +103,32 @@ const back = (ctx: Ctx, status: string) => Response.redirect(backUrl(ctx, status
 async function mark(ctx: Ctx, status: string, response: unknown) {
   await db.from("gateway_orders").update({ status, response }).eq("order_id", ctx.order.order_id);
 }
+// Asks the mailer to email the guest about a payment result. Never blocks or fails the payment flow.
+function notifyGuest(ev: { payment_id?: string; failure_id?: string }, origin?: string | null) {
+  const p = fetch(`${SUPABASE_URL}/functions/v1/mailer`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "payment_event", ...ev, origin: origin ?? null }) }).then((r) => r.text()).catch((e) => console.error("notifyGuest", e));
+  try { (globalThis as any).EdgeRuntime?.waitUntil?.(p); } catch { /* the request still runs */ }
+}
 async function record(ctx: Ctx, amount: number, tracking: string | null, method: string, raw: unknown) {
-  const { error } = await db.rpc("server_record_gateway_payment", {
+  const { data: payId, error } = await db.rpc("server_record_gateway_payment", {
     p_invoice: ctx.order.invoice_id, p_amount: amount, p_order: ctx.order.order_id, p_tracking: tracking,
     p_method: method, p_raw: raw, p_gateway: ctx.order.provider, p_gateway_id: ctx.order.gateway_id,
   });
   if (error) throw new Error(error.message);
+  if (payId) notifyGuest({ payment_id: String(payId) }, ctx.order.return_origin); // only the first time this payment is recorded
 }
 
 // Writes a failed or cancelled attempt to the invoice's log. Never throws: logging must not block the traveller.
 async function logFail(ctx: Ctx, status: "failed" | "cancelled", reason: string | null | undefined, method?: string | null, ref?: string | null, raw?: unknown, key?: string) {
   try {
-    const { error } = await db.rpc("server_log_payment_failure", {
+    const { data: failId, error } = await db.rpc("server_log_payment_failure", {
       p_invoice: ctx.order.invoice_id, p_provider: ctx.order.provider, p_gateway_id: ctx.order.gateway_id ?? null, p_order: ctx.order.order_id,
       p_ref: ref ?? null, p_amount: ctx.order.amount ?? null, p_currency: ctx.order.currency ?? null, p_status: status,
       p_reason: reason ? String(reason).slice(0, 300) : null, p_method: method ?? null, p_raw: raw ?? null,
       p_key: key ?? `${ctx.order.provider}:${ctx.order.order_id}:${status}`,
     });
     if (error) console.error("logFail", error.message);
+    else if (failId) notifyGuest({ failure_id: String(failId) }, ctx.order.return_origin); // only the first time this attempt is logged
   } catch (e) { console.error("logFail", e); }
 }
 

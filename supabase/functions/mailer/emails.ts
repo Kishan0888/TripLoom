@@ -128,3 +128,50 @@ ${filled.map(([k, v]) => `<tr><td style="padding:8px 0;color:#6a7a80;font-size:1
   const text = filled.map(([k, v]) => `${k}: ${v}`).join("\n");
   return { subject, html, text };
 }
+
+type PayEv = { amount: number | null; currency: string; method: string | null; ref: string | null; reason: string | null; at: string };
+function dt(iso: string) {
+  return new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " IST";
+}
+// Payment result emails to the guest: receipt for a successful payment, notice for a failed or cancelled attempt.
+export function paymentEmail(kind: "payment_success" | "payment_failed" | "payment_cancelled", org: Org, inv: Inv, customerName: string, ev: PayEv, next: Inst | undefined, payUrl: string) {
+  const firstRaw = (customerName || "").split(" ")[0] || "there", first = esc(firstRaw);
+  const amt = ev.amount !== null && ev.amount !== undefined ? money(ev.amount, ev.currency) : null;
+  const ok = kind === "payment_success", cancelled = kind === "payment_cancelled";
+  const due = Math.max(0, Number(inv.due));
+  const subject = ok ? `Payment received${amt ? `: ${amt}` : ""} for invoice ${inv.number}`
+    : cancelled ? `Payment not completed: invoice ${inv.number}` : `Payment unsuccessful: invoice ${inv.number}`;
+  const row = (k: string, v: string) => `<tr><td style="padding:7px 0;color:#6b7187;font-size:14px">${k}</td><td align="right" style="padding:7px 0;font-size:14px">${v}</td></tr>`;
+  const details = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0;border-top:1px solid #e3e5ec;border-bottom:1px solid #e3e5ec">
+${row("Invoice", esc(inv.number))}
+${amt ? row(ok ? "Amount paid" : "Amount", `<b>${amt}</b>`) : ""}
+${row(ok ? "Paid on" : "Attempted on", dt(ev.at))}
+${ev.method ? row("Method", esc(ev.method)) : ""}
+${ev.ref ? row("Reference", esc(ev.ref)) : ""}
+${!ok && ev.reason ? row("Reason", esc(ev.reason)) : ""}
+${row("Invoice total", money(inv.total, inv.currency))}
+${Number(inv.paid) > 0 ? row("Paid so far", money(inv.paid, inv.currency)) : ""}
+${row("Balance due", `<b>${money(due, inv.currency)}</b>`)}
+${due > 0.005 && next ? row(`Next: ${esc(next.label)}`, `${money(next.remaining, inv.currency)} · due ${fd(next.due_date)}`) : ""}
+</table>`;
+  const lead = ok
+    ? `Thank you. We have received your payment${amt ? ` of <b>${amt}</b>` : ""} for invoice <b>${esc(inv.number)}</b>.${due <= 0.005 ? " Your invoice is now <b>paid in full</b>." : ""}`
+    : cancelled
+      ? `Your payment for invoice <b>${esc(inv.number)}</b> was not completed because it was cancelled on the payment page. No money has been taken.`
+      : `Your payment${amt ? ` of <b>${amt}</b>` : ""} for invoice <b>${esc(inv.number)}</b> did not go through. If any amount was debited from your account, your bank will normally reverse it automatically.`;
+  const cta = ok ? (due > 0.005 ? button(payUrl, "View invoice") : "") : due > 0.005 ? button(payUrl, "Try the payment again") : "";
+  const inner = `<p style="margin:0 0 12px">Dear ${first},</p>
+<p style="margin:0">${lead}</p>
+${details}
+${cta}
+<p style="margin:0;font-size:13px;color:#6b7187">${ok ? "Keep this email as your payment receipt. " : "Questions? Just reply to this email. "}<a href="${esc(payUrl)}/invoice" style="color:#26357a">Download the invoice (PDF)</a>.</p>`;
+  const text = `Dear ${firstRaw},
+
+${ok ? `Thank you. We have received your payment${amt ? ` of ${amt}` : ""} for invoice ${inv.number}.${due <= 0.005 ? " Your invoice is now paid in full." : ""}`
+    : cancelled ? `Your payment for invoice ${inv.number} was not completed because it was cancelled on the payment page. No money has been taken.`
+    : `Your payment${amt ? ` of ${amt}` : ""} for invoice ${inv.number} did not go through.${ev.reason ? ` Reason: ${ev.reason.replace(/\.+$/, "")}.` : ""} If any amount was debited, your bank will normally reverse it automatically.`}
+${ev.method ? `Method: ${ev.method}\n` : ""}${ev.ref ? `Reference: ${ev.ref}\n` : ""}Balance due: ${money(due, inv.currency)}
+${due > 0.005 ? `\n${ok ? "View invoice" : "Try again"}: ${payUrl}\n` : ""}
+${org.name}${org.email ? `\n${org.email}` : ""}${org.phone ? `\n${org.phone}` : ""}`;
+  return { subject, html: shell(org, subject, inner), text };
+}

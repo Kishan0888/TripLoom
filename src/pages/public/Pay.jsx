@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { supabase } from '../../lib/supabase';
+import { supabase, callFunction } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
 import { Loading, Icon, Modal, When, InstPill } from '../../components/ui';
 import { OrgLogo } from '../../components/LogoUpload';
@@ -95,6 +95,9 @@ export default function Pay() {
     const { data: r, error } = await supabase.rpc('demo_pay', { p_token: token, p_mode: mode, p_success: success });
     setDemo(null);
     if (error) { setErr(error.message); return; }
+    // email the guest (creator in CC) about this demo result; best-effort, the server checks the event itself
+    const ev = r.ok ? { payment_id: r.payment_id } : { failure_id: r.failure_id };
+    if (ev.payment_id || ev.failure_id) callFunction('mailer', { action: 'payment_event', ...ev, origin: window.location.origin }).catch(() => {});
     if (!r.ok) { setErr(r.message); return; }
     setResult(r); reload();
   }
