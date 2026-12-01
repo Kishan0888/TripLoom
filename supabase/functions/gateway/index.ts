@@ -46,6 +46,32 @@ const IV = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 const ccKey = (wk: string) => createHash("md5").update(wk).digest();
 const ccEncrypt = (t: string, wk: string) => { const c = createCipheriv("aes-128-cbc", ccKey(wk), IV); return c.update(t, "utf8", "hex") + c.final("hex"); };
 const ccDecrypt = (h: string, wk: string) => { const d = createDecipheriv("aes-128-cbc", ccKey(wk), IV); return d.update(h, "hex", "utf8") + d.final("utf8"); };
+// CCAvenue's redirect only carries a short message (e.g. "Transaction fail:Debit Failed"). For failed payments the Order Status API
+// (orderStatusTracker) is asked for the bank's own response, as shown in the CCAvenue dashboard. Best-effort: never throws, 8 s limit.
+async function ccStatus(live: boolean, accessCode: string, wk: string, trackingId: string | null, orderId: string) {
+  try {
+    const req = JSON.stringify(trackingId ? { reference_no: trackingId, order_no: orderId } : { order_no: orderId });
+    const body = new URLSearchParams({ enc_request: ccEncrypt(req, wk), access_code: accessCode, command: "orderStatusTracker",
+      request_type: "JSON", response_type: "JSON", version: "1.2" });
+    const r = await fetch(`https://${live ? "api" : "apitest"}.ccavenue.com/apis/servlet/DoWebTrans`, { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, signal: AbortSignal.timeout(8000) });
+    const q = new URLSearchParams((await r.text()).trim());
+    const enc = q.get("enc_response") ?? "";
+    if (q.get("status") !== "0") return { api_error: enc.slice(0, 200) || `status ${q.get("status")}`, code: q.get("enc_error_code") };
+    const j = JSON.parse(ccDecrypt(enc.replace(/\s/g, ""), wk));
+    return j.Order_Status_Result ?? j.order_status_result ?? j;
+  } catch (e) { return { api_error: String((e as Error)?.message ?? e).slice(0, 200) }; }
+}
+const ccClean = (v: unknown) => { const t = String(v ?? "").trim(); return t && !/^(null|na|n\/a|-)$/i.test(t) ? t : ""; };
+// Builds the failure reason from the redirect message plus the bank response from the Order Status API (no repeats).
+function ccReason(f: Record<string, string>, st: any) {
+  const parts: string[] = [];
+  const add = (label: string, v: unknown) => { const t = ccClean(v); if (t && !parts.some((p) => p.toLowerCase().includes(t.toLowerCase()))) parts.push(label + t); };
+  add("", f.failure_message); add("", f.status_message);
+  if (st && !st.api_error) { add("Bank response: ", st.order_bank_response); add("", st.error_desc); add("", st.order_status_reason); }
+  const code = ccClean(f.response_code); if (code) parts.push(`Code ${code}`);
+  return parts.join(" · ");
+}
 
 // ICICI Bank Eazypay: AES-128-ECB (PKCS#7 padding) with the 16-character key from ICICI, base64 encoded.
 // The edge runtime has no ECB mode, so each block is encrypted on its own with AES-128-CBC and a zero IV, which is identical to ECB.
@@ -347,9 +373,11 @@ async function handleReturn(provider: string, req: Request, url: URL) {
         await record(ctx, Number(f.amount ?? ctx.order.amount), f.tracking_id ?? null, [f.card_name, f.payment_mode].filter(Boolean).join(" · ") || "CCAvenue", f);
         return back(ctx, "success");
       }
-      await logFail(ctx, f.order_status === "Aborted" ? "cancelled" : "failed",
-        f.failure_message || f.status_message || (f.order_status === "Aborted" ? "The customer cancelled on the payment page" : `Payment status: ${f.order_status ?? "unknown"}`),
-        [f.card_name, f.payment_mode].filter(Boolean).join(" · ") || null, f.tracking_id || null, f, `ccavenue:${ctx.order.order_id}`);
+      const aborted = f.order_status === "Aborted";
+      const st = aborted ? null : await ccStatus(live, pub.access_code, sec.working_key, ccClean(f.tracking_id) || null, ctx.order.order_id);
+      await logFail(ctx, aborted ? "cancelled" : "failed",
+        ccReason(f, st) || (aborted ? "The customer cancelled on the payment page" : `Payment status: ${f.order_status ?? "unknown"}`),
+        [f.card_name, f.payment_mode].filter(Boolean).join(" · ") || null, f.tracking_id || null, st ? { ...f, status_api: st } : f, `ccavenue:${ctx.order.order_id}`);
       return back(ctx, f.order_status === "Aborted" ? "cancelled" : "failed");
     }
     case "payu": {
