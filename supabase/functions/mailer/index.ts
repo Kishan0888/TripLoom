@@ -1,5 +1,6 @@
 // TravoCloud mailer
-//   send_invoice  { invoice_id, kind: "invoice" | "reminder", origin }  member of the invoice's organisation
+//   send_invoice  { invoice_id, kind: "invoice" | "reminder" | "cancelled", origin }  member of the invoice's organisation
+//                 "cancelled" tells the guest a sent invoice was cancelled (only for status cancelled, once per invoice)
 //   test_smtp     { org_id }                                             organisation owner (emails the caller)
 //   test_platform {}                                                    platform admin (emails the caller)
 //   notify_lead   { id }                                                public; emails a just-submitted website request to sales, once
@@ -10,7 +11,7 @@
 // Organisation emails go out through that organisation's own SMTP mailbox. Supabase blocks ports 25 and 587, so 465 (SSL) or 2525 is used.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import nodemailer from "npm:nodemailer@6.9.14";
-import { invoiceEmail, reminderEmail, testEmail, leadEmail, paymentEmail } from "./emails.ts";
+import { invoiceEmail, reminderEmail, cancelledEmail, testEmail, leadEmail, paymentEmail } from "./emails.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -76,11 +77,12 @@ async function creatorCc(invoiceId: string, guestEmail?: string | null) {
 async function sendInvoice(req: Request, body: any) {
   const user = await caller(req);
   if (!user) return json({ error: "Please sign in again." }, 401);
-  const kind = body.kind === "reminder" ? "reminder" : "invoice";
+  const kind = body.kind === "reminder" ? "reminder" : body.kind === "cancelled" ? "cancelled" : "invoice";
+  const label = { invoice: "Invoice", reminder: "Payment reminder", cancelled: "Cancellation notice" }[kind];
   const { data: inv } = await db.from("invoice_summary").select("*").eq("id", body.invoice_id).maybeSingle();
   if (!inv) return json({ error: "Invoice not found." }, 404);
   if (!(await roleIn(inv.org_id, user.id))) return json({ error: "You don’t have access to this invoice." }, 403);
-  if (inv.status !== "sent") return json({ error: "Only sent invoices can be emailed." }, 400);
+  if (kind === "cancelled" ? inv.status !== "cancelled" : inv.status !== "sent") return json({ error: kind === "cancelled" ? "This invoice is not cancelled." : "Only sent invoices can be emailed." }, 400);
   if (kind === "reminder" && Number(inv.due) <= 0.005) return json({ error: "This invoice is paid in full." }, 400);
 
   const [{ data: org }, { data: smtp }, { data: cust }, { data: inst }] = await Promise.all([
@@ -96,10 +98,15 @@ async function sendInvoice(req: Request, body: any) {
   const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
   const { count } = await db.from("email_log").select("id", { count: "exact", head: true }).eq("invoice_id", inv.id).eq("kind", kind).eq("status", "sent").gte("created_at", since);
   if ((count ?? 0) > 0) return json({ sent: false, reason: "recent", error: `This ${kind} was emailed less than 2 minutes ago.` });
+  if (kind === "cancelled") { // the cancellation notice goes out once per invoice
+    const { count: done } = await db.from("email_log").select("id", { count: "exact", head: true }).eq("invoice_id", inv.id).eq("kind", "cancelled").eq("status", "sent");
+    if ((done ?? 0) > 0) return json({ sent: false, reason: "recent", error: "The cancellation was already emailed." });
+  }
 
   const next = (inst ?? []).find((s: any) => s.status !== "paid");
   const payUrl = `${safeOrigin(body.origin)}/p/${inv.public_token}`;
-  const mail = kind === "reminder" ? reminderEmail(org, inv, cust.name, next, payUrl, istToday()) : invoiceEmail(org, inv, cust.name, next, payUrl);
+  const mail = kind === "reminder" ? reminderEmail(org, inv, cust.name, next, payUrl, istToday())
+    : kind === "cancelled" ? cancelledEmail(org, inv, cust.name) : invoiceEmail(org, inv, cust.name, next, payUrl);
   const cc = await creatorCc(inv.id, cust.email);
   try {
     await transport(smtp).sendMail({
@@ -110,14 +117,14 @@ async function sendInvoice(req: Request, body: any) {
     const err = friendly(e);
     await Promise.all([
       db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, cc_email: cc, status: "failed", error: err, actor: user.id }),
-      db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${kind === "reminder" ? "Reminder" : "Invoice"} email to ${cust.email} failed: ${err}`, actor: user.id }),
+      db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${label} email to ${cust.email} failed: ${err}`, actor: user.id }),
       db.from("smtp_configs").update({ last_error: err }).eq("org_id", inv.org_id),
     ]);
     return json({ sent: false, reason: "failed", error: err });
   }
   await Promise.all([
     db.from("email_log").insert({ org_id: inv.org_id, invoice_id: inv.id, kind, to_email: cust.email, cc_email: cc, status: "sent", actor: user.id }),
-    db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${kind === "reminder" ? "Payment reminder" : "Invoice"} emailed to ${cust.email}${cc ? ` (cc ${cc})` : ""}`, actor: user.id }),
+    db.from("activity").insert({ org_id: inv.org_id, invoice_id: inv.id, text: `${label} emailed to ${cust.email}${cc ? ` (cc ${cc})` : ""}`, actor: user.id }),
     db.from("smtp_configs").update({ last_error: null, verified_at: smtp.verified_at ?? new Date().toISOString() }).eq("org_id", inv.org_id),
   ]);
   return json({ sent: true, to: cust.email, cc });

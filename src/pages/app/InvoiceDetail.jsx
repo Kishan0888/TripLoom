@@ -67,8 +67,13 @@ export default function InvoiceDetail() {
       if (e) { toast(e.message); return; } toast('Draft deleted'); nav(`${base}/invoices`); return;
     } else if (kind === 'cancel') {
       const { error: e } = await supabase.from('invoices').update({ status: 'cancelled' }).eq('id', i.id);
-      if (!e) await supabase.from('activity').insert({ org_id: org.id, invoice_id: i.id, text: 'Invoice cancelled. Payment link disabled.' });
-      toast(e ? e.message : 'Invoice cancelled');
+      if (e) toast(e.message);
+      else {
+        await supabase.from('activity').insert({ org_id: org.id, invoice_id: i.id, text: 'Invoice cancelled. Payment link disabled.' });
+        // let the customer know (creator in CC); only sent invoices can be cancelled, drafts are deleted instead
+        const r = await emailInvoice(i.id, 'cancelled');
+        toast(r.sent ? `Invoice cancelled and the customer was emailed at ${r.to}` : r.reason === 'not_configured' ? 'Invoice cancelled' : `Invoice cancelled, but the email wasn’t sent: ${r.error}`);
+      }
     }
     setConfirm(null); refreshCounts(); reload();
   }

@@ -105,6 +105,31 @@ ${org.name}${org.email ? `\n${org.email}` : ""}${org.phone ? `\n${org.phone}` : 
   return { subject, html: shell(org, subject, inner), text };
 }
 
+// Sent when a sent invoice is cancelled: its payment link stops working and nothing more is due on it.
+export function cancelledEmail(org: Org, inv: Inv, customerName: string) {
+  const firstRaw = (customerName || "").split(" ")[0] || "there";
+  const subject = `Invoice ${inv.number} cancelled: ${org.name}`;
+  const row = (k: string, v: string) => `<tr><td style="padding:7px 0;color:#6b7187;font-size:14px">${k}</td><td align="right" style="padding:7px 0;font-size:14px">${v}</td></tr>`;
+  const inner = `<p style="margin:0 0 12px">Dear ${esc(firstRaw)},</p>
+<p style="margin:0">Invoice <b>${esc(inv.number)}</b> from ${esc(org.name)} has been <b>cancelled</b>. Its payment link no longer works and nothing further is due on this invoice.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0;border-top:1px solid #e3e5ec;border-bottom:1px solid #e3e5ec">
+${row("Invoice", esc(inv.number))}
+${inv.trip ? row("Trip", esc(inv.trip)) : ""}
+${row("Invoice total", money(inv.total, inv.currency))}
+${row("Status", "<b>Cancelled</b>")}
+</table>
+<p style="margin:0;font-size:13px;color:#6b7187">If you think this is a mistake or have any questions, just reply to this email.</p>`;
+  const text = `Dear ${firstRaw},
+
+Invoice ${inv.number} from ${org.name} has been cancelled. Its payment link no longer works and nothing further is due on this invoice.
+Invoice total: ${money(inv.total, inv.currency)}
+
+If you think this is a mistake or have any questions, just reply to this email.
+
+${org.name}${org.email ? `\n${org.email}` : ""}${org.phone ? `\n${org.phone}` : ""}`;
+  return { subject, html: shell(org, subject, inner), text };
+}
+
 export function testEmail(org: Org) {
   const subject = `Test email from ${org.name} on TravoCloud`;
   const inner = `<p style="margin:0 0 12px">Your email settings work.</p>

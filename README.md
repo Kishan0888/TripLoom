@@ -96,7 +96,9 @@ Owners connect their company mailbox in **Settings → Email** (SMTP). The `mail
 - a payment reminder for the next unpaid instalment, on **Send reminder** (invoice page and dashboard).
 - a payment receipt, or a failed / cancelled payment notice, whenever the guest pays or tries to pay on the payment link (any gateway or demo checkout). The gateway function calls `mailer` (`payment_event`) with the new payment or failed-attempt id; the mailer only acts on events from the last 30 minutes and emails each one once (`email_log.ref_id`). Set-up errors before the payment page opens and payments recorded manually are not emailed.
 
-The team member who created the invoice is copied (CC) on all of these. Draft and cancelled invoices are never emailed.
+- a cancellation notice when a sent invoice is cancelled (**Cancel invoice**), once per invoice.
+
+The team member who created the invoice is copied (CC) on all of these. Drafts are never emailed (they are deleted, not cancelled), and nothing else is emailed for a cancelled invoice.
 
 Every attempt is written to `email_log` and to the invoice's activity. SMTP passwords live in `smtp_configs`, which has no browser access.
 Supabase blocks outgoing ports 25 and 587, so mailboxes connect on **465 (SSL)** or **2525**. Gmail/Google Workspace (app password), Zoho, Hostinger, GoDaddy and Brevo work; Microsoft 365 (587 only) does not.
