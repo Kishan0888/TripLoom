@@ -7,6 +7,8 @@ import { money, inr0, fd, fds, istDate, today, diffDays, r2 } from '../../lib/fo
 
 // Reconciliation is done in the currency the guest paid in. Credits logged before this existed were entered in INR (credit_currency 'INR').
 const credCur = (p) => p.credit_currency || 'INR';
+// currency the bank credit arrives in: the payment's currency, or INR for an AMEX payment converted to INR
+const settleCur = (p) => p.settle_currency || p.currency;
 const expectedFor = (p) => (credCur(p) === p.currency ? Number(p.net_amount ?? p.net_inr) : Number(p.net_inr));
 // Totals across currencies, e.g. "₹1,20,000 + $1,250.00"
 function perCurrency(rows, val, cur) {
@@ -38,7 +40,7 @@ export default function Reconciliation() {
     <>
       <div className="pagehead"><div><h1>Reconciliation</h1><p className="sub">Match each gateway payout to the credit in your bank account, usually {org.settle_days} days after payment.</p></div></div>
       <div className="kpis">
-        <div className="kpi loud"><span className="k">Awaiting credit</span><span className="v">{perCurrency(pend, (p) => Number(p.net_amount ?? p.net_inr), (p) => p.currency)}</span><span className="s">{pend.length} payouts</span></div>
+        <div className="kpi loud"><span className="k">Awaiting credit</span><span className="v">{perCurrency(pend, (p) => Number(p.net_amount ?? p.net_inr), settleCur)}</span><span className="s">{pend.length} payouts</span></div>
         <div className="kpi"><span className="k"><i style={{ background: 'var(--bad)' }} />Credit late</span><span className="v">{late.length}</span><span className="s">Past T+{org.settle_days}. Check with your gateway.</span></div>
         <div className="kpi"><span className="k"><i style={{ background: 'var(--good)' }} />Reconciled</span><span className="v">{perCurrency(done, (p) => Number(p.credit_amount), credCur)}</span><span className="s">{done.length} credits logged</span></div>
         <div className="kpi"><span className="k">Net difference</span><span className="v" style={variance.bad ? { color: 'var(--bad)' } : undefined}>{variance.text}</span><span className="s">Credited minus expected</span></div>
@@ -53,7 +55,7 @@ export default function Reconciliation() {
                   <td>{fds(istDate(p.paid_at))}</td>
                   <td><b>{p.customer_name}</b><span className="l2">{p.invoice_number} · {money(p.amount, p.currency)}</span></td>
                   <td className="mono">{p.tracking_id}</td>
-                  <td className="right num"><b>{money(p.net_amount ?? p.net_inr, p.currency)}</b>{p.currency !== 'INR' && <span className="l2">≈ {money(p.net_inr, 'INR')}</span>}</td>
+                  <td className="right num"><b>{money(p.net_amount ?? p.net_inr, settleCur(p))}</b>{settleCur(p) !== 'INR' && <span className="l2">≈ {money(p.net_inr, 'INR')}</span>}</td>
                   <td>{fds(p.expected_credit_date)}<span className="l2">{p.settlement_status === 'late' ? <span className="when bad">{lateBy} day{lateBy === 1 ? '' : 's'} late</span> : <When due={p.expected_credit_date} />}</span></td>
                   <td><SettlePill s={p.settlement_status} /></td>
                   <td className="right">{canWrite && <button className="btn sm primary" onClick={() => setLogging(p)}>Log bank credit</button>}</td>
@@ -78,7 +80,7 @@ export default function Reconciliation() {
 
 function CreditModal({ p, onClose, onSaved }) {
   const { org } = useOrg();
-  const cur = p.currency, expected = Number(p.net_amount ?? p.net_inr);
+  const cur = settleCur(p), expected = Number(p.net_amount ?? p.net_inr);
   const [f, setF] = useState({ date: today(), amt: expected.toFixed(2), utr: '', note: '' });
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);

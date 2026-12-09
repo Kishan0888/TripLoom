@@ -113,6 +113,20 @@ function amexSecure(o: any) {
   return { ok, eci, why: eci === null ? "the gateway returned no 3-D Secure result" : eci !== "05" ? `ECI ${eci} (only ECI 05 is accepted)` : "3-D Secure authentication was not completed" };
 }
 
+// American Express accepts INR only. For an invoice in another currency the amount is converted to INR at the live rate
+// (ExchangeRate-API; set EXCHANGE_RATE_API_KEY for the keyed API, otherwise its open endpoint is used) and AMEX is charged in INR.
+// The payment is still recorded against the invoice in the invoice's own currency.
+async function inrRate(cur: string) {
+  const key = Deno.env.get("EXCHANGE_RATE_API_KEY");
+  const url = key ? `https://v6.exchangerate-api.com/v6/${encodeURIComponent(key)}/pair/${encodeURIComponent(cur)}/INR`
+    : `https://open.er-api.com/v6/latest/${encodeURIComponent(cur)}`;
+  const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  const j = await r.json().catch(() => ({}));
+  const rate = Number(key ? j.conversion_rate : j.rates?.INR);
+  if (!r.ok || j.result !== "success" || !(rate > 0)) throw new Error(`could not get today's ${cur} to INR exchange rate. Please try again or choose another payment option.`);
+  return { rate, source: key ? "exchangerate-api.com" : "open.er-api.com", as_of: j.time_last_update_utc ?? null };
+}
+
 type Ctx = { order: any; acct: any; token: string };
 async function loadOrder(orderId: string | null | undefined): Promise<Ctx | null> {
   if (!orderId) return null;
@@ -142,6 +156,7 @@ async function record(ctx: Ctx, amount: number, tracking: string | null, method:
   });
   if (error) throw new Error(error.message);
   if (payId) notifyGuest({ payment_id: String(payId) }, ctx.order.return_origin); // only the first time this payment is recorded
+  return payId ? String(payId) : null;
 }
 
 // Writes a failed or cancelled attempt to the invoice's log. Never throws: logging must not block the traveller.
@@ -167,7 +182,9 @@ async function initiate(req: Request) {
   if (org.status !== "active") return json({ error: "This payment link is not active." }, 400);
   if (org.payment_mode === "demo") return json({ demo: true });
   const { data: acct } = await db.from("gateway_accounts").select("*").eq("id", gateway_id).eq("org_id", inv.org_id).eq("enabled", true).maybeSingle();
-  if (!acct || !acct.currencies.includes(inv.currency)) return json({ error: "This payment option isn’t available for this invoice." }, 400);
+  // AMEX on a non-INR invoice: charged in INR after conversion (only if that AMEX account accepts INR)
+  const fxToInr = !!acct && acct.provider === "amex" && !acct.currencies.includes(inv.currency) && acct.currencies.includes("INR");
+  if (!acct || (!acct.currencies.includes(inv.currency) && !fxToInr)) return json({ error: "This payment option isn’t available for this invoice." }, 400);
   // 'full' = whole balance, 'upto:<schedule id>' = that schedule plus any unpaid ones before it, otherwise the next schedule
   const { data: modeAmt, error: modeErr } = await db.rpc("server_amount_for_mode", { p_invoice: inv.id, p_mode: String(mode ?? "next") });
   if (modeErr) return json({ error: modeErr.message }, 400);
@@ -259,14 +276,22 @@ async function initiate(req: Request) {
     case "amex": {
       let host: string;
       try { host = mpgsHost(pub.host); } catch (e) { return await startFail(String((e as Error).message), null); }
+      let fx: Record<string, unknown> | null = null, chargeAmt = amount, chargeCur = inv.currency;
+      if (fxToInr) {
+        try {
+          const q = await inrRate(inv.currency);
+          chargeAmt = Math.round(amount * q.rate * 100) / 100; chargeCur = "INR";
+          fx = { invoice_amount: amount, invoice_currency: inv.currency, rate: q.rate, charged_amount: chargeAmt, charged_currency: "INR", source: q.source, as_of: q.as_of };
+        } catch (e) { return await startFail(`American Express: ${(e as Error).message}`, null); }
+      }
       const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/session`, { method: "POST",
         headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" },
         body: JSON.stringify({ apiOperation: "INITIATE_CHECKOUT",
           interaction: { operation: "AUTHORIZE", returnUrl: ret, cancelUrl: `${ret}&cancel=1`, merchant: { name: org.name.slice(0, 40) } },
-          order: { id: orderId, amount: amount.toFixed(2), currency: inv.currency, description: desc } }) });
+          order: { id: orderId, amount: chargeAmt.toFixed(2), currency: chargeCur, description: desc } }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.result === "ERROR" || !j.session?.id) return await startFail(`American Express: ${j.error?.explanation ?? j.error?.cause ?? "could not start checkout"}`, j);
-      await db.from("gateway_orders").update({ gateway_ref: j.session.id, response: { successIndicator: j.successIndicator ?? null } }).eq("order_id", orderId);
+      await db.from("gateway_orders").update({ gateway_ref: j.session.id, response: { successIndicator: j.successIndicator ?? null, ...(fx ? { fx } : {}) } }).eq("order_id", orderId);
       return json({ type: "mpgs", host, session_id: j.session.id });
     }
     case "icici": {
@@ -456,11 +481,25 @@ async function handleReturn(provider: string, req: Request, url: URL) {
       const card = o.sourceOfFunds?.provided?.card;
       const method = card ? `${card.brand ?? "Card"} \u2022\u2022${String(card.number ?? "").slice(-4)}`.trim() : "American Express";
       const last = txs[txs.length - 1];
+      // converted order (invoice in another currency, charged in INR): record the invoice-currency amount, keep the INR details
+      const fx = ctx.order.response?.fx ?? (o.currency && ctx.order.currency && o.currency !== ctx.order.currency && Number(o.amount) > 0
+        ? { rate: Math.round((Number(o.amount) / Number(ctx.order.amount)) * 1e6) / 1e6, charged_amount: Number(o.amount), charged_currency: o.currency,
+            invoice_amount: Number(ctx.order.amount), invoice_currency: ctx.order.currency, source: "gateway order" } : null);
+      const recordAmex = async (captured: number, ref: string | null, raw: any) => {
+        if (!fx) return void await record(ctx, captured, ref, method, raw);
+        const payId = await record(ctx, Number(ctx.order.amount), ref, `${method} · charged INR ${captured.toFixed(2)} @ ${fx.rate}`, { ...raw, fx: { ...fx, captured_amount: captured } });
+        if (payId) { // the payment's INR figures follow the amount actually charged
+          const { data: p } = await db.from("payments").select("inr_amount, fee_inr").eq("id", payId).single();
+          const pct = p && Number(p.inr_amount) > 0 ? Number(p.fee_inr) / Number(p.inr_amount) : 0;
+          const fee = Math.round(captured * pct * 100) / 100;
+          await db.from("payments").update({ fx_rate: fx.rate, inr_amount: captured, fee_inr: fee, net_inr: Math.round((captured - fee) * 100) / 100 }).eq("id", payId);
+        }
+      };
       const reasonOf = (t: any) => t?.response?.acquirerMessage?.trim() || t?.response?.gatewayCode || o.error?.explanation || `Order status: ${o.status ?? "unknown"}`;
       if (r.ok && o.result === "SUCCESS" && Number(o.totalCapturedAmount ?? 0) > 0) { // already captured (e.g. a repeated return)
         await mark(ctx, "paid", o);
         const cap = txs.filter((t) => t.transaction?.type === "CAPTURE").pop() ?? last;
-        await record(ctx, Number(o.totalCapturedAmount), cap?.transaction?.receipt || cap?.transaction?.id || null, method, o);
+        await recordAmex(Number(o.totalCapturedAmount), cap?.transaction?.receipt || cap?.transaction?.id || null, o);
         return back(ctx, "success");
       }
       const authTx = txs.filter((t) => t.transaction?.type === "AUTHORIZATION" && t.result === "SUCCESS" && t.response?.gatewayCode === "APPROVED").pop();
@@ -485,7 +524,7 @@ async function handleReturn(provider: string, req: Request, url: URL) {
       const cj = await c.json().catch(() => ({}));
       if (c.ok && cj.result === "SUCCESS" && cj.response?.gatewayCode === "APPROVED" && cj.order?.status === "CAPTURED") {
         await mark(ctx, "paid", { order: o, capture: cj });
-        await record(ctx, Number(cj.order?.totalCapturedAmount ?? amt), cj.transaction?.receipt || authTx.transaction?.receipt || cj.transaction?.id || null, method, { order: o, capture: cj });
+        await recordAmex(Number(cj.order?.totalCapturedAmount ?? amt), cj.transaction?.receipt || authTx.transaction?.receipt || cj.transaction?.id || null, { order: o, capture: cj });
         return back(ctx, "success");
       }
       await mark(ctx, "capture_failed", { order: o, capture: cj });

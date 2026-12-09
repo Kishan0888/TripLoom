@@ -107,6 +107,10 @@ Supabase blocks outgoing ports 25 and 587, so mailboxes connect on **465 (SSL)**
 
 The website's demo form and the pricing-page popup save to `demo_requests` and call `mailer` (`notify_lead`) to email the request to **sales@travocloud.com** through TravoCloud's own mailbox. Set that mailbox up in the admin console under **Website leads**, where every request is also listed.
 
+## American Express on non-INR invoices
+
+American Express charges in INR only. An enabled AMEX gateway that accepts INR is also offered on invoices in other currencies (`get_public_invoice` marks it with `charge_currency: 'INR'`, and the payment page says the amount is converted). When the customer pays, the `gateway` function gets the live rate from ExchangeRate-API (`open.er-api.com`, or the keyed API if the `EXCHANGE_RATE_API_KEY` secret is set), charges AMEX the INR amount, and records the payment against the invoice in its own currency. The rate and INR amount are kept in `gateway_orders.response.fx` and `payments.raw.fx`, and the payment's `fx_rate` / `inr_amount` / `fee_inr` / `net_inr` follow the amount actually charged. In Reconciliation such a payment settles in INR (`payment_details.settle_currency`). If the rate can't be fetched, the payment doesn't start and the attempt is logged. INR invoices and all other gateways are unchanged.
+
 ## Reconciliation currency
 
 Bank credits are entered in the currency the guest paid in (`bank_credits.currency`, set automatically from the payment). The expected credit is `payment_details.net_amount`: the amount paid less the gateway fee, in that currency. Credits logged before this change were entered in INR and keep `currency = 'INR'`. The Payments page still shows INR equivalents for reporting.
