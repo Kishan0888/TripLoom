@@ -4,11 +4,11 @@ export const SITE = {
   tagline: 'The operating system for Indian tour operators.',
   legalName: '',          // e.g. 'TravoCloud Technologies Pvt Ltd' (shown in the footer and legal pages)
   salesEmail: 'sales@travocloud.com',
-  paymentsEmail: 'payments@travocloud.com',
+  paymentsEmail: '',      // removed from the website
   supportEmail: '',       // optional separate support address
   whatsapp: '',           // digits with country code, e.g. '919800000000' (enables the WhatsApp button)
-  phoneDisplay: '+91 99581 80214',
-  address: '253, Third Floor, Shahpur Jat, New Delhi - 110049 (India)',
+  phoneDisplay: '',       // removed from the website
+  address: '',            // removed from the website
   linkedin: '',           // full URL
   instagram: '',          // full URL
   trialDays: 14,
