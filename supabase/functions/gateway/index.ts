@@ -115,10 +115,22 @@ function amexSecure(o: any) {
   return { ok, eci, why: eci === null ? "the gateway returned no 3-D Secure result" : eci !== "05" ? `ECI ${eci} (only ECI 05 is accepted)` : "3-D Secure authentication was not completed" };
 }
 
-// American Express accepts INR only. For an invoice in another currency the amount is converted to INR at the live rate
-// (ExchangeRate-API; set EXCHANGE_RATE_API_KEY for the keyed API, otherwise its open endpoint is used) and AMEX is charged in INR.
-// The payment is still recorded against the invoice in the invoice's own currency.
+// American Express accepts INR only. For an invoice in another currency the amount is converted to INR at the moment the
+// customer clicks Pay, and AMEX is charged in INR. The payment is still recorded against the invoice in its own currency.
+// Rate source, in order:
+//   TWELVEDATA_API_KEY set     -> Twelve Data live rate (updated every minute). If it can't be fetched the payment does not start:
+//                                 it never falls back to an older rate.
+//   EXCHANGE_RATE_API_KEY set  -> ExchangeRate-API keyed endpoint
+//   neither                    -> ExchangeRate-API open endpoint (one rate per day)
 async function inrRate(cur: string) {
+  const td = Deno.env.get("TWELVEDATA_API_KEY");
+  if (td) {
+    const r = await fetch(`https://api.twelvedata.com/exchange_rate?symbol=${encodeURIComponent(`${cur}/INR`)}&apikey=${encodeURIComponent(td)}`, { signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => ({}));
+    const rate = Number(j.rate);
+    if (!r.ok || j.status === "error" || !(rate > 0)) throw new Error(`could not get the live ${cur} to INR exchange rate right now. Please try again in a minute or choose another payment option.`);
+    return { rate, source: "twelvedata.com (live)", as_of: Number(j.timestamp) > 0 ? new Date(Number(j.timestamp) * 1000).toISOString() : new Date().toISOString() };
+  }
   const key = Deno.env.get("EXCHANGE_RATE_API_KEY");
   const url = key ? `https://v6.exchangerate-api.com/v6/${encodeURIComponent(key)}/pair/${encodeURIComponent(cur)}/INR`
     : `https://open.er-api.com/v6/latest/${encodeURIComponent(cur)}`;

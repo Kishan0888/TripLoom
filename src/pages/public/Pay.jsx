@@ -158,7 +158,7 @@ export default function Pay() {
           )}
 
           {!isDemo && chosen?.charge_currency && chosen.charge_currency !== i.currency && (
-            <div className="alert info">{PROVIDERS[chosen.provider]?.name ?? chosen.label} charges in {chosen.charge_currency}. The {i.currency} amount is converted to {chosen.charge_currency} at today’s exchange rate, and you’ll see the exact {chosen.charge_currency} amount on the next page before you pay.</div>
+            <div className="alert info">{PROVIDERS[chosen.provider]?.name ?? chosen.label} charges in {chosen.charge_currency}. The {i.currency} amount is converted to {chosen.charge_currency} at the current exchange rate when you click Pay, and you’ll see the exact {chosen.charge_currency} amount on the next page before you pay.</div>
           )}
           {err && <div className="alert bad">{err}</div>}
           {noGateway ? (
