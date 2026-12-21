@@ -24,11 +24,13 @@ const db = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
 const FN = `${SUPABASE_URL}/functions/v1/gateway`;
 const DEFAULT_APP = Deno.env.get("APP_URL") ?? "https://payments.triploom.in";
 
-// Only send travellers back to our own app (production domain, Vercel previews, local dev).
-function safeOrigin(o?: string | null) {
+// Only send travellers back to our own app (production domain, Vercel previews, local dev),
+// or to the organisation's own branded domain (orgDomain) when it has one.
+function safeOrigin(o?: string | null, orgDomain?: string | null) {
   if (!o) return DEFAULT_APP;
   try {
     const u = new URL(o); const h = u.hostname;
+    if (orgDomain && u.protocol === "https:" && h === orgDomain) return u.origin;
     if ((u.protocol === "https:" && (h === "payments.triploom.in" || h.endsWith(".triploom.in") || /(^|\.)travocloud\.[a-z.]+$/.test(h) || h.endsWith(".vercel.app") || h === "limegreen-gazelle-419088.hostingersite.com")) || h === "localhost" || h === "127.0.0.1") return u.origin;
   } catch { /* fall through */ }
   return DEFAULT_APP;
@@ -127,18 +129,19 @@ async function inrRate(cur: string) {
   return { rate, source: key ? "exchangerate-api.com" : "open.er-api.com", as_of: j.time_last_update_utc ?? null };
 }
 
-type Ctx = { order: any; acct: any; token: string };
+type Ctx = { order: any; acct: any; token: string; domain?: string | null };
 async function loadOrder(orderId: string | null | undefined): Promise<Ctx | null> {
   if (!orderId) return null;
   const { data: order } = await db.from("gateway_orders").select("*").eq("order_id", orderId).maybeSingle();
   if (!order) return null;
-  const [{ data: acct }, { data: inv }] = await Promise.all([
+  const [{ data: acct }, { data: inv }, { data: o }] = await Promise.all([
     db.from("gateway_accounts").select("*").eq("id", order.gateway_id).maybeSingle(),
     db.from("invoices").select("public_token").eq("id", order.invoice_id).single(),
+    db.from("organizations").select("custom_domain").eq("id", order.org_id).maybeSingle(),
   ]);
-  return { order, acct, token: inv?.public_token };
+  return { order, acct, token: inv?.public_token, domain: o?.custom_domain ?? null };
 }
-const backUrl = (ctx: Ctx, status: string) => `${safeOrigin(ctx.order.return_origin)}/p/${ctx.token}?status=${status}`;
+const backUrl = (ctx: Ctx, status: string) => `${safeOrigin(ctx.order.return_origin, ctx.domain)}/p/${ctx.token}?status=${status}`;
 const back = (ctx: Ctx, status: string) => Response.redirect(backUrl(ctx, status), 303);
 async function mark(ctx: Ctx, status: string, response: unknown) {
   await db.from("gateway_orders").update({ status, response }).eq("order_id", ctx.order.order_id);
@@ -195,12 +198,12 @@ async function initiate(req: Request) {
   if (idErr || !nextId) return json({ error: "Could not start the payment. Please try again." }, 500);
   const orderId = String(nextId);
   const ret = `${FN}/return/${acct.provider}?o=${orderId}`;
-  const appBack = `${safeOrigin(origin)}/p/${token}`;
+  const appBack = `${safeOrigin(origin, org.custom_domain)}/p/${token}`;
   const pub = acct.public_config || {}, sec = acct.secret_config || {};
   const live = acct.environment === "live";
   const { data: cust } = await db.from("customers").select("name,email,phone").eq("id", inv.customer_id).single();
   const desc = `${org.name} · ${inv.number}`.slice(0, 120);
-  await db.from("gateway_orders").insert({ order_id: orderId, org_id: inv.org_id, invoice_id: inv.id, amount, currency: inv.currency, provider: acct.provider, gateway_id: acct.id, return_origin: safeOrigin(origin) });
+  await db.from("gateway_orders").insert({ order_id: orderId, org_id: inv.org_id, invoice_id: inv.id, amount, currency: inv.currency, provider: acct.provider, gateway_id: acct.id, return_origin: safeOrigin(origin, org.custom_domain) });
   const setRef = (ref: string) => db.from("gateway_orders").update({ gateway_ref: ref }).eq("order_id", orderId);
   const startCtx = { order: { order_id: orderId, invoice_id: inv.id, provider: acct.provider, gateway_id: acct.id, amount, currency: inv.currency } } as Ctx;
   const startFail = async (msg: string, raw: unknown) => {

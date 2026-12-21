@@ -36,4 +36,5 @@ export const INST_LBL = { paid: 'Paid', part: 'Part paid', overdue: 'Overdue', o
 export const SETTLE_LBL = { credited: 'Bank credited', awaiting: 'Awaiting credit', late: 'Credit late' };
 export const ROLE_LBL = { owner: 'Owner', accounts: 'Accounts', sales: 'Sales' };
 
-export const payLink = (token) => `${window.location.origin}/p/${token}`;
+// An organisation with its own domain gets payment links on that domain; everyone else on the current address (unchanged).
+export const payLink = (token, org) => `${org?.custom_domain ? `https://${org.custom_domain}` : window.location.origin}/p/${token}`;

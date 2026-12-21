@@ -107,11 +107,14 @@ function OnboardModal({ onClose, onDone }) {
   );
 }
 
-export function CreatedModal({ r, onClose, title = 'Workspace ready' }) {
+export function CreatedModal({ r, onClose, title = 'Workspace ready', org }) {
   const toast = useToast();
   const who = r.owner || r.member;
   const url = r.org ? `${window.location.origin}/o/${r.org.slug}` : `${window.location.origin}/login`;
-  const text = `Your TravoCloud Payments login\nSign in: ${window.location.origin}/login\nEmail: ${who.email}${who.temp_password ? `\nTemporary password: ${who.temp_password}` : ''}`;
+  // a client on its own domain gets login details for that domain, in its own name
+  const branded = org?.custom_domain && org?.white_label;
+  const signIn = org?.custom_domain ? `https://${org.custom_domain}/login` : `${window.location.origin}/login`;
+  const text = `${branded ? `Your ${org.name} Payments login` : 'Your TravoCloud Payments login'}\nSign in: ${signIn}\nEmail: ${who.email}${who.temp_password ? `\nTemporary password: ${who.temp_password}` : ''}`;
   return (
     <Modal title={title} onClose={onClose} footer={<><button className="btn" onClick={() => copyText(text, toast)}>Copy login details</button><button className="btn primary" onClick={onClose}>Done</button></>}>
       {r.org && <p className="sub">{r.org.name} is live at <span className="mono">{url.replace(/^https?:\/\//, '')}</span>. You can add their logo from the organisation page.</p>}

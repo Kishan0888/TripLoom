@@ -12,7 +12,7 @@ export function fd(s: string | null | undefined) {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-type Org = { name: string; email?: string | null; phone?: string | null; address?: string | null; logo_url?: string | null };
+type Org = { name: string; email?: string | null; phone?: string | null; address?: string | null; logo_url?: string | null; white_label?: boolean | null };
 type Inv = { number: string; trip: string; currency: string; total: number; paid: number; due: number; travel_date?: string | null; pax?: number; notes?: string | null };
 type Inst = { label: string; due_date: string; amount: number; remaining: number; status: string };
 
@@ -30,7 +30,7 @@ function shell(org: Org, preheader: string, inner: string) {
 <tr><td style="padding:28px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1d29">${inner}</td></tr>
 <tr><td style="padding:18px 28px;background:#f7f8fb;border-top:1px solid #e3e5ec;border-radius:0 0 12px 12px;font-family:Arial,Helvetica,sans-serif;font-size:12.5px;line-height:1.5;color:#6b7187">
 <b style="color:#1a1d29">${esc(org.name)}</b>${contact ? `<br>${contact}` : ""}${org.address ? `<br>${esc(org.address)}` : ""}
-<br><span style="color:#9aa0b4">Sent with TravoCloud Payments</span></td></tr>
+${org.white_label ? "" : `<br><span style="color:#9aa0b4">Sent with TravoCloud Payments</span>`}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 

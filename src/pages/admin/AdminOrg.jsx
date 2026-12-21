@@ -6,6 +6,7 @@ import { Loading, ErrorBox, Pill, Modal, Field, Icon, useToast } from '../../com
 import { fd, inr0, ROLE_LBL } from '../../lib/format';
 import { CreatedModal } from './AdminOrgs';
 import LogoUpload from '../../components/LogoUpload';
+import { BRAND_TARGET } from '../../site/site.config';
 
 export default function AdminOrg() {
   const { id } = useParams();
@@ -70,16 +71,52 @@ export default function AdminOrg() {
             <dt>Onboarded</dt><dd>{fd(org.created_at)}</dd><dt>Last activity</dt><dd>{stats?.last_activity ? fd(stats.last_activity) : '—'}</dd>
           </dl>
           <p className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>The operator manages their own invoices, customers and gateway keys. Their financial records stay private to their team.</p>
+          <BrandedDomain org={org} toast={toast} onSaved={reload} />
         </section>
       </div>
       {adding && <AddMember org={org} onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); setCreated(r); reload(); }} />}
-      {created && <CreatedModal r={created} title="User added" onClose={() => setCreated(null)} />}
+      {created && <CreatedModal r={created} org={org} title="User added" onClose={() => setCreated(null)} />}
       {confirm && (
         <Modal title={`Suspend ${org.name}?`} onClose={() => setConfirm(false)}
           footer={<><button className="btn ghost" onClick={() => setConfirm(false)}>Cancel</button><button className="btn primary" onClick={() => setStatus('suspended')}>Suspend</button></>}>
           <p>Their team will lose access to the workspace and their payment links will stop working until you reactivate it. No data is deleted.</p>
         </Modal>
       )}
+    </>
+  );
+}
+
+// Licensed operators: the software on the client's own domain with only their name and logo.
+// The client points the domain at our server with a CNAME first; then it is entered here.
+function BrandedDomain({ org, toast, onSaved }) {
+  const [domain, setDomain] = useState(org.custom_domain || '');
+  const [wl, setWl] = useState(!!org.white_label);
+  const [busy, setBusy] = useState(false);
+  const dirty = domain.trim().toLowerCase() !== (org.custom_domain || '') || wl !== !!org.white_label;
+  async function save() {
+    setBusy(true);
+    const { data, error } = await supabase.rpc('admin_set_org_domain', { p_org: org.id, p_domain: domain, p_white_label: wl });
+    setBusy(false);
+    if (error) { toast(error.message); return; }
+    setDomain(data.custom_domain || '');
+    toast(data.custom_domain ? `Saved. ${org.name} opens at ${data.custom_domain}` : 'Custom domain removed');
+    onSaved();
+  }
+  return (
+    <>
+      <h2 style={{ margin: '20px 0 6px' }}>Branded domain</h2>
+      <p className="muted" style={{ fontSize: 12.5, marginBottom: 10 }}>
+        For licensed clients. Ask the client to add a CNAME record for their domain (e.g. <span className="mono">payments.theirdomain.com</span>) pointing to <span className="mono">{BRAND_TARGET}</span>, then enter the domain here.
+        On that domain the software shows only {org.name}’s name and logo, and their payment links use it.
+      </p>
+      <div className="fgrid">
+        <Field label="Client domain" id="bd-domain" span><input className="in mono" id="bd-domain" placeholder="payments.example.com" value={domain} onChange={(e) => setDomain(e.target.value)} /></Field>
+      </div>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, margin: '10px 0' }}>
+        <input type="checkbox" checked={wl} onChange={(e) => setWl(e.target.checked)} /> Hide “Powered by TravoCloud” on their payment page, invoice PDF and emails
+      </label>
+      <button className="btn sm primary" onClick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save branded domain'}</button>
+      {org.custom_domain && <a className="link" style={{ marginLeft: 12, fontSize: 13 }} href={`https://${org.custom_domain}/login`} target="_blank" rel="noreferrer">Open {org.custom_domain}</a>}
     </>
   );
 }

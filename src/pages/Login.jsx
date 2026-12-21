@@ -2,10 +2,12 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useSession } from '../lib/session';
+import { useBrand } from '../lib/brand';
 
 export default function Login() {
   const nav = useNavigate();
   const { user, loading } = useSession();
+  const { brand } = useBrand();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,6 +35,12 @@ export default function Login() {
           {Array.from({ length: 11 }, (_, i) => <path key={`o${i}`} d={`M0 ${40 + i * 72} C 300 ${i * 72 - 10}, 600 ${110 + i * 72}, 1200 ${30 + i * 72}`} stroke="#F2994A" strokeWidth="1.3" fill="none" />)}
           {Array.from({ length: 11 }, (_, i) => <path key={`t${i}`} d={`M0 ${70 + i * 72} C 350 ${130 + i * 72}, 700 ${i * 72}, 1200 ${80 + i * 72}`} stroke="#2A9D8F" strokeWidth="1.3" fill="none" />)}
         </svg>
+        {brand ? (
+          <div className="tcl-brand">
+            {brand.logo_url && <img src={brand.logo_url} alt="" style={{ height: 40, maxWidth: 160, objectFit: 'contain', background: '#fff', borderRadius: 10, padding: 4 }} />}
+            <span><b>{brand.name}</b><small>Payments</small></span>
+          </div>
+        ) : (
         <a className="tcl-brand" href="/">
           <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
             <rect width="40" height="40" rx="11" fill="#F6F3EC" />
@@ -42,6 +50,13 @@ export default function Login() {
           </svg>
           <span><b>TravoCloud</b><small>Payments</small></span>
         </a>
+        )}
+        {brand ? (
+          <div className="tcl-copy">
+            <h1>Invoices and payments for <em>{brand.name}.</em></h1>
+            <p>Create invoices, send secure payment links and track every collection in one place.</p>
+          </div>
+        ) : (<>
         <div className="tcl-copy">
           <span className="tcl-eyebrow">For tour operators &amp; DMCs</span>
           <h1>Collect every instalment, in <em>every currency.</em></h1>
@@ -52,6 +67,7 @@ export default function Login() {
           <li><i aria-hidden="true">✓</i>Deposit and balance schedules with reminders</li>
           <li><i aria-hidden="true">✓</i>Bank credit reconciliation for every payment</li>
         </ul>
+        </>)}
       </section>
       <section className="tcl-main">
         <form className="tcl-card" onSubmit={submit} noValidate>
@@ -66,9 +82,9 @@ export default function Login() {
           </div>
           {msg && <div className={`tcl-alert ${msg.kind}`} role="status">{msg.text}</div>}
           <button className="tcl-btn" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          <p className="tcl-note">New operator? TravoCloud sets up your workspace and sends you a login. <a href="/contact">Book a demo</a></p>
+          {!brand && <p className="tcl-note">New operator? TravoCloud sets up your workspace and sends you a login. <a href="/contact">Book a demo</a></p>}
         </form>
-        <p className="tcl-foot"><a href="/">← Back to {window.location.host}</a></p>
+        {!brand && <p className="tcl-foot"><a href="/">← Back to {window.location.host}</a></p>}
       </section>
     </div>
   );

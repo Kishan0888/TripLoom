@@ -216,7 +216,7 @@ function Shell({ org, children }) {
         )}
         {children}
       </div>
-      <div className="cofoot"><span>Secure payments</span><span>Powered by TravoCloud Payments</span></div>
+      <div className="cofoot"><span>Secure payments</span>{!org?.white_label && <span>Powered by TravoCloud Payments</span>}</div>
     </div>
   );
 }

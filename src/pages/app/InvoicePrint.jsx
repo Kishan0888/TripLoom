@@ -29,7 +29,7 @@ export default function InvoicePrint() {
     <PrintFrame title={`Invoice ${inv.number}`.replace(/\//g, '-')} autoPrint={sp.get('print') === '1'} onBack={() => nav(`/o/${slug}/invoices/${id}`)}>
       <div className="print-scroll">
         <InvoiceDocument org={org} inv={inv} customer={cust} lines={lines} instalments={inst} payments={pays}
-          payUrl={inv.status === 'sent' ? payLink(inv.public_token) : null} />
+          payUrl={inv.status === 'sent' ? payLink(inv.public_token, org) : null} />
       </div>
     </PrintFrame>
   );

@@ -47,7 +47,7 @@ export default function InvoiceDetail() {
   const log = transactionLog(pays, fails, orders);
   const addr = [c.address_line1, c.address_line2, [c.city, c.state, c.zip].filter(Boolean).join(', '), c.country].filter(Boolean);
   const pc = Number(i.total) ? Math.min(100, (i.paid / i.total) * 100) : 0;
-  const link = payLink(i.public_token);
+  const link = payLink(i.public_token, org);
   const events = [...act.map((a) => ({ date: a.created_at, text: a.text }))];
   pays.forEach((p) => { if (p.credit_date) events.push({ date: p.credit_date + 'T12:00:00+05:30', text: `Bank credit of ${money(p.credit_amount, p.credit_currency || 'INR')} logged · UTR ${p.utr}` }); });
   if (!act.some((a) => /captured/i.test(a.text))) pays.forEach((p) => events.push({ date: p.paid_at, text: `Payment of ${money(p.amount, p.currency)} captured (${p.method})` }));

@@ -104,7 +104,8 @@ async function sendInvoice(req: Request, body: any) {
   }
 
   const next = (inst ?? []).find((s: any) => s.status !== "paid");
-  const payUrl = `${safeOrigin(body.origin)}/p/${inv.public_token}`;
+  // an organisation with its own domain always gets links on that domain
+  const payUrl = `${org.custom_domain ? `https://${org.custom_domain}` : safeOrigin(body.origin)}/p/${inv.public_token}`;
   const mail = kind === "reminder" ? reminderEmail(org, inv, cust.name, next, payUrl, istToday())
     : kind === "cancelled" ? cancelledEmail(org, inv, cust.name) : invoiceEmail(org, inv, cust.name, next, payUrl);
   const cc = await creatorCc(inv.id, cust.email);
@@ -174,7 +175,7 @@ async function paymentEvent(body: any) {
   if (claimErr || !claim) return json({ ok: true, sent: false, reason: "already" });
 
   const { data: gwo } = await db.from("gateway_orders").select("return_origin").eq("invoice_id", inv.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const payUrl = `${safeOrigin(body.origin || gwo?.return_origin)}/p/${inv.public_token}`;
+  const payUrl = `${org.custom_domain ? `https://${org.custom_domain}` : safeOrigin(body.origin || gwo?.return_origin)}/p/${inv.public_token}`;
   const next = (inst ?? []).find((s: any) => s.status !== "paid");
   const mail = paymentEmail(ev.kind, org, inv, cust.name, { amount: ev.amount, currency: ev.currency || inv.currency, method: ev.method, ref: ev.ref, reason: ev.reason, at: ev.at }, next, payUrl);
   const label = { payment_success: "Payment receipt", payment_failed: "Failed-payment notice", payment_cancelled: "Cancelled-payment notice" }[ev.kind];
