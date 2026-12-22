@@ -8,7 +8,7 @@ Everything still runs on the TravoCloud server and database. Nothing changes on 
 
 | Piece | What it does |
 |---|---|
-| Client's DNS | `payments.banyantours.com` → CNAME → `custom.travocloud.com` |
+| Client's DNS | `payments.banyantours.com` → CNAME → `connect.travocloud.com` |
 | Cloudflare for SaaS (travocloud.com zone) | Issues and renews the SSL certificate for each client domain added under **Custom Hostnames**. |
 | Cloudflare Worker `travocloud-brand` ([`cloudflare/brand-worker.js`](../cloudflare/brand-worker.js)) | Fallback origin for client domains. Fetches the site from `https://travocloud.com` (Hostinger only answers for travocloud.com) and serves `brand.html` for app pages, so tabs and link previews say "Payments", never TravoCloud. |
 | Admin console → organisation → **Branded domain** | Where you register the client's domain and switch on "Hide Powered by TravoCloud". Only platform admins can change this. |
@@ -29,9 +29,9 @@ Requirement: the **travocloud.com** zone is active on Cloudflare, so its nameser
 2. Click **Edit code**, replace everything with the contents of `cloudflare/brand-worker.js`, then click **Deploy**.
 
 **2. Fallback origin (where client traffic goes)**
-1. Open the travocloud.com zone → **DNS** → **Add record**: Type `AAAA`, Name `custom`, IPv6 address `100::`, Proxy status **Proxied** (orange cloud), then save.
+1. Open the travocloud.com zone → **DNS** → **Add record**: Type `AAAA`, Name `connect`, IPv6 address `100::`, Proxy status **Proxied** (orange cloud), then save.
    (`100::` is Cloudflare's placeholder address: the Worker answers, so no server is needed behind it.)
-2. **SSL/TLS** → **Custom Hostnames** → **Fallback Origin**: enter `custom.travocloud.com`, then **Add Fallback Origin**. Wait until it shows *Active*.
+2. **SSL/TLS** → **Custom Hostnames** → **Fallback Origin**: enter `connect.travocloud.com`, then **Add Fallback Origin**. Wait until it shows *Active*.
 
 **3. Worker routes** (zone → **Workers Routes** → **Add route**)
 
@@ -66,7 +66,7 @@ Do step 3 only **after** step 2 shows Active. Once the domain is saved, the clie
 >
 > | Type | Name / Host | Value / Points to | TTL |
 > |---|---|---|---|
-> | CNAME | `payments` | `custom.travocloud.com` | Automatic / 1 hour |
+> | CNAME | `payments` | `connect.travocloud.com` | Automatic / 1 hour |
 >
 > If your domain is on Cloudflare, set the record to **DNS only** (grey cloud).
 > Tell us once it's added. Your team will then sign in at **https://payments.yourdomain.com**.
