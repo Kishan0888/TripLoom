@@ -106,7 +106,7 @@ function BrandedDomain({ org, toast, onSaved }) {
     <>
       <h2 style={{ margin: '20px 0 6px' }}>Branded domain</h2>
       <p className="muted" style={{ fontSize: 12.5, marginBottom: 10 }}>
-        For licensed clients. Ask the client to add a CNAME record for their domain (e.g. <span className="mono">payments.theirdomain.com</span>) pointing to <span className="mono">{BRAND_TARGET}</span>, then enter the domain here.
+        For licensed clients. Ask the client to add a CNAME record for their domain (e.g. <span className="mono">payments.theirdomain.com</span>) pointing to <span className="mono">{BRAND_TARGET}</span>, add it in Cloudflare (SSL/TLS → Custom Hostnames), then enter it here.
         On that domain the software shows only {org.name}’s name and logo, and their payment links use it.
       </p>
       <div className="fgrid">
