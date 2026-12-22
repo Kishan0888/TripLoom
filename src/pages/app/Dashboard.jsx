@@ -60,7 +60,7 @@ export default function Dashboard() {
         <Link className="btn primary" to={`${base}/invoices/new`}><Icon name="plus" />New invoice</Link>
         <button className="btn" onClick={() => setModal('quick')}><Icon name="link" />Quick payment link</button>
         <button className="btn" onClick={() => setModal('cust')}><Icon name="users" />Add customer</button>
-        <Link className="btn" to={`${base}/reconciliation`}><Icon name="bank" />Log bank credit</Link>
+        <Link className="btn" to={`${base}/payments?f=pending`}><Icon name="bank" />Log bank credit</Link>
       </div>
       <div className="kpis">
         <div className="kpi"><span className="k"><i style={{ background: 'var(--brand)' }} />Invoiced</span><span className="v">{inr0(invoiced)}</span><span className="s">{inRange.length} invoices raised · INR equivalent</span></div>

@@ -10,8 +10,8 @@ const OrgCtx = createContext(null);
 export const useOrg = () => useContext(OrgCtx);
 
 const NAV = [
-  ['', 'Dashboard', 'dash', 'Collect'], ['invoices', 'Invoices', 'inv'], ['customers', 'Customers', 'users'], ['payments', 'Payments', 'card'],
-  ['reconciliation', 'Reconciliation', 'bank', 'Finance'], ['items', 'Services & items', 'box'],
+  ['', 'Dashboard', 'dash', 'Collect'], ['invoices', 'Invoices', 'inv'], ['customers', 'Customers', 'users'], ['payments', 'Payments Received', 'card'],
+  ['items', 'Services & items', 'box'],
 ];
 
 // Workspace shell for one organisation. The org is resolved from the URL slug and
@@ -70,7 +70,7 @@ export default function OrgLayout() {
     <NavLink key={to} end={to === ''} to={to ? `${base}/${to}` : base} className={({ isActive }) => (isActive ? 'on' : '')} onClick={() => setOpen(false)}>
       <Icon name={icon} />{label}
       {to === 'invoices' && counts.overdue > 0 && <span className="count">{counts.overdue}</span>}
-      {to === 'reconciliation' && counts.late > 0 && <span className="count">{counts.late}</span>}
+      {to === 'payments' && counts.late > 0 && <span className="count">{counts.late}</span>}
     </NavLink>
   );
 

@@ -7,11 +7,14 @@
 //   payment_event { payment_id | failure_id, origin }                   public; emails the guest about a payment that just succeeded,
 //                 failed or was cancelled. Checked against the database: recent events only, each emailed once.
 // The team member who created the invoice is copied (CC) on invoice, reminder and payment emails.
+// Every email to the guest carries the invoice as a PDF attachment (built fresh, so it shows the latest payments and status).
 // Draft and cancelled invoices are never emailed.
 // Organisation emails go out through that organisation's own SMTP mailbox. Supabase blocks ports 25 and 587, so 465 (SSL) or 2525 is used.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import nodemailer from "npm:nodemailer@6.9.14";
 import { invoiceEmail, reminderEmail, cancelledEmail, testEmail, leadEmail, paymentEmail } from "./emails.ts";
+import { invoicePdf, pdfName } from "./pdf.ts";
+import { Buffer } from "node:buffer";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -73,6 +76,23 @@ async function creatorCc(invoiceId: string, guestEmail?: string | null) {
   } catch { return null; }
 }
 
+// The invoice PDF to attach. Never blocks an email: if it can't be built, the email goes without it.
+async function invoiceAttachment(inv: any, org: any, payUrl: string | null) {
+  try {
+    const [{ data: customer }, { data: lines }, { data: inst }, { data: pays }] = await Promise.all([
+      db.from("customers").select("*").eq("id", inv.customer_id).single(),
+      db.from("invoice_lines").select("description,qty,rate,position").eq("invoice_id", inv.id).order("position"),
+      db.from("instalment_status").select("*").eq("invoice_id", inv.id).order("position"),
+      db.from("payments").select("paid_at,amount,method,tracking_id").eq("invoice_id", inv.id).eq("status", "success").order("paid_at"),
+    ]);
+    const bytes = await invoicePdf({ org, inv, customer: customer ?? {}, lines: lines ?? [], instalments: inst ?? [], payments: pays ?? [], payUrl });
+    return [{ filename: pdfName(inv.number), content: Buffer.from(bytes), contentType: "application/pdf" }];
+  } catch (e) {
+    console.error("invoice pdf", e);
+    return [];
+  }
+}
+
 /* ---------- invoice and reminder emails ---------- */
 async function sendInvoice(req: Request, body: any) {
   const user = await caller(req);
@@ -108,11 +128,11 @@ async function sendInvoice(req: Request, body: any) {
   const payUrl = `${org.custom_domain ? `https://${org.custom_domain}` : safeOrigin(body.origin)}/p/${inv.public_token}`;
   const mail = kind === "reminder" ? reminderEmail(org, inv, cust.name, next, payUrl, istToday())
     : kind === "cancelled" ? cancelledEmail(org, inv, cust.name) : invoiceEmail(org, inv, cust.name, next, payUrl);
-  const cc = await creatorCc(inv.id, cust.email);
+  const [cc, attachments] = await Promise.all([creatorCc(inv.id, cust.email), invoiceAttachment(inv, org, payUrl)]);
   try {
     await transport(smtp).sendMail({
       from: { name: smtp.from_name || org.name, address: smtp.from_email }, to: { name: cust.name, address: cust.email }, ...(cc ? { cc } : {}),
-      replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text,
+      replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text, attachments,
     });
   } catch (e) {
     const err = friendly(e);
@@ -179,10 +199,11 @@ async function paymentEvent(body: any) {
   const next = (inst ?? []).find((s: any) => s.status !== "paid");
   const mail = paymentEmail(ev.kind, org, inv, cust.name, { amount: ev.amount, currency: ev.currency || inv.currency, method: ev.method, ref: ev.ref, reason: ev.reason, at: ev.at }, next, payUrl);
   const label = { payment_success: "Payment receipt", payment_failed: "Failed-payment notice", payment_cancelled: "Cancelled-payment notice" }[ev.kind];
+  const attachments = await invoiceAttachment(inv, org, payUrl);
   try {
     await transport(smtp).sendMail({
       from: { name: smtp.from_name || org.name, address: smtp.from_email }, to: { name: cust.name, address: cust.email }, ...(cc ? { cc } : {}),
-      replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text,
+      replyTo: smtp.reply_to || smtp.from_email, subject: mail.subject, html: mail.html, text: mail.text, attachments,
     });
   } catch (e) {
     const err = friendly(e);

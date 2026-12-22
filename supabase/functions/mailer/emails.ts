@@ -8,8 +8,8 @@ export function money(v: unknown, cur: string) {
 }
 export function fd(s: string | null | undefined) {
   if (!s) return "";
-  const d = new Date(String(s).slice(0, 10) + "T00:00:00Z");
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const [y, m, d] = String(s).slice(0, 10).split("-"); // DD-MM-YYYY, as in the app
+  return y && m && d ? `${d}-${m}-${y}` : String(s);
 }
 
 type Org = { name: string; email?: string | null; phone?: string | null; address?: string | null; logo_url?: string | null; white_label?: boolean | null };

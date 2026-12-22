@@ -119,6 +119,14 @@ American Express charges in INR only. An enabled AMEX gateway that accepts INR i
 
 Bank credits are entered in the currency the guest paid in (`bank_credits.currency`, set automatically from the payment). The expected credit is `payment_details.net_amount`: the amount paid less the gateway fee, in that currency. Credits logged before this change were entered in INR and keep `currency = 'INR'`. The Payments page still shows INR equivalents for reporting.
 
+Reconciliation lives on the **Payments Received** page (the separate Reconciliation page was removed; `/reconciliation` redirects to `payments?f=pending`). Filters: All, Marked paid (recorded by the team), Paid · pending reconciliation, Paid · reconciled. Each pending row has a *Mark reconciled* button that logs the bank credit.
+
+When a non-INR invoice is paid in INR outside the payment link (e.g. a USD invoice settled by INR bank transfer), *Record payment* → *Received in: INR* calls `record_manual_payment_inr(invoice, amount_cleared, paid_on, method, reference, received_inr)`. The payment clears the invoice in its own currency but is reconciled in INR (`raw.fx.charged_currency = 'INR'`). `record_manual_payment` is unchanged.
+
+## Invoice PDF on emails and date format
+
+Every email to the guest (invoice, reminder, cancellation, payment received, payment failed) attaches `Invoice-<number>.pdf`, built by `supabase/functions/mailer/pdf.ts` with the latest payments. If the PDF can't be built the email still goes. Dates in the app, emails and PDF are shown as DD-MM-YYYY.
+
 ## Guests and schedules
 
 - Guests (customers) are unique by email within an organisation (`customers_org_email_key`). The new-invoice screen searches guests by email and offers to add a new one, with company, address, city, state, country, ZIP and tax/VAT ID. Country and state are dropdowns (`country-region-data`).

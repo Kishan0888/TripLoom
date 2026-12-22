@@ -184,27 +184,36 @@ function transactionLog(pays, fails, orders) {
 }
 
 function RecordPayment({ inv, onClose, onSaved }) {
-  const [f, setF] = useState({ amount: Number(inv.next_due_amount ?? inv.due).toFixed(2), date: today(), method: 'Bank transfer', reference: '' });
+  const [f, setF] = useState({ amount: Number(inv.next_due_amount ?? inv.due).toFixed(2), date: today(), method: 'Bank transfer', reference: '', recvIn: inv.currency, inr: '' });
+  // Non-INR invoice paid in INR (e.g. a USD invoice settled by an INR bank transfer): reconciled in INR.
+  const inInr = inv.currency !== 'INR' && f.recvIn === 'INR';
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   async function save() {
     if (!(Number(f.amount) > 0) || Number(f.amount) > Number(inv.due) + 0.005) { setErr(`Enter an amount up to the balance of ${money(inv.due, inv.currency)}.`); return; }
+    if (inInr && !(Number(f.inr) > 0)) { setErr('Enter the INR amount received.'); return; }
     setBusy(true);
-    const { error } = await supabase.rpc('record_manual_payment', { p_invoice: inv.id, p_amount: Number(f.amount), p_paid_on: f.date, p_method: f.method, p_reference: f.reference.trim() });
+    const { error } = inInr
+      ? await supabase.rpc('record_manual_payment_inr', { p_invoice: inv.id, p_amount: Number(f.amount), p_paid_on: f.date, p_method: f.method, p_reference: f.reference.trim(), p_received_inr: Number(f.inr) })
+      : await supabase.rpc('record_manual_payment', { p_invoice: inv.id, p_amount: Number(f.amount), p_paid_on: f.date, p_method: f.method, p_reference: f.reference.trim() });
     if (error) { setErr(error.message); setBusy(false); return; }
-    onSaved(`${money(f.amount, inv.currency)} recorded`);
+    onSaved(inInr ? `${money(f.inr, 'INR')} recorded against ${money(f.amount, inv.currency)}` : `${money(f.amount, inv.currency)} recorded`);
   }
   return (
     <Modal title="Record a payment" sub={`${inv.number} · balance ${money(inv.due, inv.currency)}`} onClose={onClose}
       footer={<><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Record payment'}</button></>}>
       <p className="muted" style={{ fontSize: 13 }}>For money received outside the payment link: a bank transfer, cash, or a custom gateway without a webhook.</p>
       <div className="fgrid">
-        <Field label={`Amount (${inv.currency})`} id="rp-amt"><input className="in num" id="rp-amt" type="number" step="0.01" min="0" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
+        {inv.currency !== 'INR' && <Field label="Received in" id="rp-cur"><select className="in" id="rp-cur" value={f.recvIn} onChange={(e) => setF({ ...f, recvIn: e.target.value })}>
+          <option value={inv.currency}>{inv.currency} (invoice currency)</option><option value="INR">INR</option></select></Field>}
+        {inInr && <Field label="INR amount received" id="rp-inr"><input className="in num" id="rp-inr" type="number" step="0.01" min="0" placeholder="As credited to your bank" value={f.inr} onChange={(e) => setF({ ...f, inr: e.target.value })} /></Field>}
+        <Field label={inInr ? `Clears on invoice (${inv.currency})` : `Amount (${inv.currency})`} id="rp-amt"><input className="in num" id="rp-amt" type="number" step="0.01" min="0" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
         <Field label="Received on" id="rp-date"><input className="in" id="rp-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label="Method" id="rp-method"><select className="in" id="rp-method" value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>
           {['Bank transfer', 'UPI', 'Cash', 'Cheque', 'Card machine', 'Other gateway'].map((m) => <option key={m}>{m}</option>)}</select></Field>
         <Field label="Reference (optional)" id="rp-ref"><input className="in mono" id="rp-ref" placeholder="UTR, cheque no. or transaction ID" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>
       </div>
+      {inInr && Number(f.inr) > 0 && Number(f.amount) > 0 && <p className="muted" style={{ fontSize: 13 }}>Rate {(Number(f.inr) / Number(f.amount)).toFixed(4)} INR per {inv.currency}. This payment is reconciled in INR.</p>}
       {err && <div className="alert bad">{err}</div>}
     </Modal>
   );

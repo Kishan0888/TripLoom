@@ -16,7 +16,6 @@ import InvoiceNew from './pages/app/InvoiceNew';
 import InvoiceDetail from './pages/app/InvoiceDetail';
 import Customers from './pages/app/Customers';
 import Payments from './pages/app/Payments';
-import Reconciliation from './pages/app/Reconciliation';
 import Items from './pages/app/Items';
 import Settings from './pages/app/Settings';
 import Pay from './pages/public/Pay';
@@ -86,7 +85,7 @@ export default function App() {
         <Route path="invoices/:id" element={<InvoiceDetail />} />
         <Route path="customers" element={<Customers />} />
         <Route path="payments" element={<Payments />} />
-        <Route path="reconciliation" element={<Reconciliation />} />
+        <Route path="reconciliation" element={<Navigate to="../payments?f=pending" replace />} />
         <Route path="items" element={<Items />} />
         <Route path="settings" element={<Settings />} />
       </Route>

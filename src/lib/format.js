@@ -17,13 +17,15 @@ export function addDays(s, n) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 export const diffDays = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
+// Dates are shown in full as DD-MM-YYYY (e.g. 29-11-2026). Non-breaking hyphens keep a date on one line in narrow columns.
+const ddmmyyyy = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-'); return y && m && d ? `${d}\u2011${m}\u2011${y}` : String(s); };
 export function fd(s) {
   if (!s) return '—';
-  return new Date(String(s).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return ddmmyyyy(s);
 }
 export function fds(s) {
   if (!s) return '—';
-  return new Date(String(s).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return ddmmyyyy(s);
 }
 export const istDate = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(ts));
 export const istTime = (ts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(new Date(ts));
