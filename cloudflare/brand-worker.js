@@ -1,6 +1,6 @@
 // TravoCloud: Cloudflare Worker for licensed clients' branded domains (Cloudflare for SaaS custom hostnames).
 //
-// A client points payments.theirdomain.com (CNAME) at connect.travocloud.com. Cloudflare issues the SSL certificate
+// A client points payments.theirdomain.com (CNAME) at custom.travocloud.com. Cloudflare issues the SSL certificate
 // and sends the request here. This Worker fetches the page from the real site, https://travocloud.com, because
 // Hostinger only answers for travocloud.com. App pages get brand.html (the same app with a neutral "Payments" title, so
 // browser tabs and WhatsApp/email link previews never say TravoCloud); files (scripts, styles, images) are passed through.
