@@ -98,7 +98,7 @@ export default function Payments() {
                   <td className="right num"><b>{money(p.net_amount ?? p.net_inr, sc)}</b>{Number(p.fee_inr) > 0 && <span className="l2">after {money(p.fee_inr, 'INR')} fee</span>}</td>
                   <td>{credited ? (<>
                       {Math.abs(dv) < 0.005 ? <Pill kind="ok">Reconciled</Pill> : <Pill kind="warn">Reconciled {dv > 0 ? '+' : '−'}{money(Math.abs(dv), cc)}</Pill>}
-                      <span className="l2">{fds(p.credit_date)} · <span className="mono">{p.utr}</span></span></>)
+                      <span className="l2">{fds(p.credit_date)}{p.utr && <> · <span className="mono">{p.utr}</span></>}</span></>)
                     : (<><SettlePill s={p.settlement_status} />
                       <span className="l2">{p.settlement_status === 'late' ? <span className="when bad">{lateBy} day{lateBy === 1 ? '' : 's'} late</span> : <>Expected by {fds(p.expected_credit_date)}</>}</span></>)}</td>
                   <td className="right">{!credited && canWrite && <button className="btn sm primary" onClick={() => setLogging(p)}>Mark reconciled</button>}</td>
@@ -107,7 +107,7 @@ export default function Payments() {
             })}
           </tbody></table></div>)}
       </section>
-      {logging && <CreditModal p={logging} onClose={() => setLogging(null)} onSaved={(amt, utr) => { const c = settleCur(logging); setLogging(null); toast(`Reconciled ${money(amt, c)} · ${utr}`); refreshCounts(); reload(); }} />}
+      {logging && <CreditModal p={logging} onClose={() => setLogging(null)} onSaved={(amt, utr) => { const c = settleCur(logging); setLogging(null); toast(`Reconciled ${money(amt, c)}${utr ? ` · ${utr}` : ''}`); refreshCounts(); reload(); }} />}
     </>
   );
 }
@@ -121,13 +121,13 @@ function CreditModal({ p, onClose, onSaved }) {
   const dv = r2(Number(f.amt) - expected);
   async function save() {
     const e = [];
-    if (!f.date) e.push('Pick the credit date.'); if (!f.utr.trim()) e.push('Enter the UTR or bank reference from your statement.');
+    if (!f.date) e.push('Pick the credit date.');
     if (!(Number(f.amt) > 0)) e.push('Enter the amount credited.'); if (f.date && f.date < istDate(p.paid_at)) e.push('Credit date cannot be before the payment date.');
     if (e.length) { setErr(e.join(' ')); return; }
     setBusy(true);
-    const { error } = await supabase.from('bank_credits').insert({ org_id: org.id, payment_id: p.id, currency: cur, credit_date: f.date, utr: f.utr.trim(), amount: Number(f.amt), note: f.note.trim() || null });
+    const { error } = await supabase.from('bank_credits').insert({ org_id: org.id, payment_id: p.id, currency: cur, credit_date: f.date, utr: f.utr.trim() || null, amount: Number(f.amt), note: f.note.trim() || null });
     if (error) { setErr(error.message); setBusy(false); return; }
-    await supabase.from('activity').insert({ org_id: org.id, invoice_id: p.invoice_id, text: `Bank credit of ${money(f.amt, cur)} logged · UTR ${f.utr.trim()}` });
+    await supabase.from('activity').insert({ org_id: org.id, invoice_id: p.invoice_id, text: `Bank credit of ${money(f.amt, cur)} logged${f.utr.trim() ? ` · UTR ${f.utr.trim()}` : ''}` });
     onSaved(Number(f.amt), f.utr.trim());
   }
   return (
@@ -139,7 +139,7 @@ function CreditModal({ p, onClose, onSaved }) {
       <div className="fgrid">
         <Field label="Credit date" id="lc-date"><input className="in" id="lc-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label={`Amount credited (${cur})`} id="lc-amt"><input className="in num" id="lc-amt" type="number" step="0.01" value={f.amt} onChange={(e) => setF({ ...f, amt: e.target.value })} /></Field>
-        <Field label="UTR or bank reference" id="lc-utr" span><input className="in mono" id="lc-utr" placeholder="From your bank statement" value={f.utr} onChange={(e) => setF({ ...f, utr: e.target.value })} /></Field>
+        <Field label="UTR or bank reference (optional)" id="lc-utr" span><input className="in mono" id="lc-utr" placeholder="From your bank statement" value={f.utr} onChange={(e) => setF({ ...f, utr: e.target.value })} /></Field>
         <Field label="Note (optional)" id="lc-note" span><input className="in" id="lc-note" placeholder="e.g. bank charge deducted" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
       </div>
       {Math.abs(dv) < 0.005 ? <div className="alert ok">Matches the expected amount.</div> : <div className="alert warn">{dv > 0 ? 'More' : 'Less'} than expected by {money(Math.abs(dv), cur)}. Add a note explaining the difference.</div>}
