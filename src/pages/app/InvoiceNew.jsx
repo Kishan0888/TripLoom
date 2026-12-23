@@ -4,7 +4,7 @@ import { supabase, must } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
 import { Loading, Field, Thread, useToast } from '../../components/ui';
-import { money, inr0, today, addDays, fd, r2, CURRENCIES } from '../../lib/format';
+import { money, today, addDays, fd, r2, CURRENCIES } from '../../lib/format';
 import { CustomerModal } from './Customers';
 import { emailInvoice } from '../../lib/email';
 
@@ -29,7 +29,7 @@ export default function InvoiceNew() {
       inv: inv ? must(inv) : null, lines: lines ? must(lines) : [], inst: inst ? must(inst) : [] };
   }, [org.id, editId]);
   const t = today();
-  const [d, setD] = useState({ customer_id: '', currency: 'USD', tax_pct: 0, notes: '', schedule_by: 'percent',
+  const [d, setD] = useState({ customer_id: '', currency: 'USD', tax_pct: 0, notes: '', schedule_by: 'percent', file_code: '', invoice_ref: '',
     lines: [{ description: '', qty: 1, rate: 0 }],
     instalments: [{ label: sched(0), pct: 100, amount: '', due_date: addDays(t, 3) }] });
   const [errs, setErrs] = useState([]);
@@ -47,6 +47,7 @@ export default function InvoiceNew() {
     if (!editId || filled || !data?.inv) return;
     const byAmount = data.inst.some((s) => s.amount != null);
     setD({ customer_id: data.inv.customer_id, currency: data.inv.currency, tax_pct: Number(data.inv.tax_pct) || 0, notes: data.inv.notes || '',
+      file_code: data.inv.file_code || '', invoice_ref: data.inv.invoice_ref || '',
       schedule_by: byAmount ? 'amount' : 'percent',
       lines: data.lines.map((l) => ({ description: l.description, qty: Number(l.qty), rate: Number(l.rate) })),
       instalments: data.inst.map((s) => ({ label: s.label, pct: Number(s.pct), amount: s.amount != null ? Number(s.amount) : '', due_date: s.due_date })) });
@@ -119,6 +120,7 @@ export default function InvoiceNew() {
     setBusy(true);
     const lines = d.lines.filter((l) => l.description.trim() && l.qty * l.rate > 0).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), rate: Number(l.rate) }));
     const { error } = await supabase.rpc('update_invoice', { p_invoice: editId, p: { customer_id: d.customer_id, currency: d.currency, tax_pct: d.tax_pct, notes: d.notes,
+      file_code: d.file_code.trim(), invoice_ref: d.invoice_ref.trim(),
       schedule_by: d.schedule_by, lines,
       instalments: d.instalments.map((s, k) => ({ label: s.label || sched(k), pct: Number(s.pct), amount: byAmt ? Number(s.amount) || 0 : undefined, due_date: s.due_date || addDays(t, 30) })) } });
     if (error) { setBusy(false); setErrs([error.message]); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -135,6 +137,7 @@ export default function InvoiceNew() {
     setBusy(true);
     const lines = d.lines.filter((l) => l.description.trim() && l.qty * l.rate > 0).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), rate: Number(l.rate) }));
     const { data: id, error } = await supabase.rpc('create_invoice', { p: { org_id: org.id, customer_id: d.customer_id, currency: d.currency, tax_pct: d.tax_pct, notes: d.notes, trip: '', pax: 1, send,
+      file_code: d.file_code.trim(), invoice_ref: d.invoice_ref.trim(),
       schedule_by: d.schedule_by,
       lines: lines.length ? lines : [{ description: 'To be confirmed', qty: 1, rate: 0 }],
       instalments: d.instalments.map((s, k) => ({ label: s.label || sched(k), pct: Number(s.pct), amount: byAmt ? Number(s.amount) || 0 : undefined, due_date: s.due_date || addDays(t, 30) })) } });
@@ -170,9 +173,11 @@ export default function InvoiceNew() {
         <div className="bmain">
           <section className="card"><div className="card-h"><h2>Guest</h2><button className="link" onClick={() => setNewCust({})}>+ New guest</button></div>
             <div className="fgrid">
-              <Field label="Search by email" id="b-cust" span><GuestPicker customers={data.cs} value={d.customer_id} locked={locked}
+              <Field label="Search by email" id="b-cust"><GuestPicker customers={data.cs} value={d.customer_id} locked={locked}
                 onPick={(c) => setD((p) => ({ ...p, customer_id: c?.id || '', currency: c?.currency || p.currency }))} onNew={(email) => setNewCust({ email })} /></Field>
               <Field label="Invoice currency" id="b-cur" hint="The guest pays in this currency. You receive INR."><select className="in" id="b-cur" value={d.currency} disabled={locked} onChange={(e) => upd('currency', e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+              <Field label="File Code" id="b-file"><input className="in mono" id="b-file" maxLength={80} placeholder="e.g. 27/03/0521/HTPT/RAG/BTPL" value={d.file_code} onChange={(e) => upd('file_code', e.target.value)} /></Field>
+              <Field label="Invoice No." id="b-ref"><input className="in mono" id="b-ref" maxLength={40} placeholder="e.g. 1347" value={d.invoice_ref} onChange={(e) => upd('invoice_ref', e.target.value)} /></Field>
             </div>
           </section>
           <section className="card"><div className="card-h"><h2>Services</h2></div>
@@ -230,7 +235,6 @@ export default function InvoiceNew() {
           <div className="sumrow"><span className="sub">Subtotal</span><span className="num">{money(totals.sub, d.currency)}</span></div>
           {Number(d.tax_pct) > 0 && <div className="sumrow"><span className="sub">Tax ({d.tax_pct}%)</span><span className="num">{money(totals.tax, d.currency)}</span></div>}
           <div className="sumrow total"><span>Total</span><span className="num">{money(totals.total, d.currency)}</span></div>
-          {d.currency !== 'INR' && <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>≈ {inr0(totals.total * fx(d.currency))} at reference rate {fx(d.currency)}</div>}
           <div style={{ marginTop: 16 }}><Thread currency={d.currency} money={money} items={d.instalments.map((s, k) => ({ label: s.label, amount: totals.inst[k], sub: `${s.due_date ? fd(s.due_date) : 'No due date'} · ${totals.pcts[k]}%` }))} /></div>
           <p className="muted" style={{ fontSize: 12.5, marginTop: 12 }}>One payment link opens the invoice with a pay button for each schedule.</p>
         </div></aside>

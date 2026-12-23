@@ -29,7 +29,7 @@ export default function Invoices() {
   data.inv.forEach((i) => { counts.all++; counts[invStatus(i)]++; if (i.display_status === 'overdue') counts.overdue++; });
   const ql = q.trim().toLowerCase();
   const rows = data.inv.filter((i) => (status === 'all' || (status === 'overdue' ? i.display_status === 'overdue' : invStatus(i) === status)) && (!cust || i.customer_id === cust)
-    && (!ql || `${i.number} ${i.customer_name} ${i.trip}`.toLowerCase().includes(ql)));
+    && (!ql || `${i.number} ${i.invoice_ref ?? ''} ${i.file_code ?? ''} ${i.customer_name} ${i.trip}`.toLowerCase().includes(ql)));
   const chip = (k, l) => <button key={k} className={`chip ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>{l}<span>{counts[k]}</span></button>;
 
   return (
@@ -44,7 +44,7 @@ export default function Invoices() {
           <select className="in sm" id="f-cust" style={{ width: 'auto', maxWidth: 200 }} value={cust} onChange={(e) => setSp(e.target.value ? { customer: e.target.value } : {})}>
             <option value="">All customers</option>{data.cs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <input className="in sm search" id="f-q" type="search" placeholder="Search invoice no. or payee" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="in sm search" id="f-q" type="search" placeholder="Search invoice, file code or payee" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {rows.length === 0 ? <Empty>{data.inv.length ? 'No invoices match these filters.' : 'No invoices yet. Create your first one.'}</Empty> : (
           <div className="tw"><table className="t"><thead><tr><th>Invoice # · Payee</th><th className="right">Invoice amount</th><th>Due date</th><th>Status</th></tr></thead><tbody>
@@ -54,7 +54,7 @@ export default function Invoices() {
               const late = showDue && i.status === 'sent' && diffDays(today(), i.next_due_date) < 0;
               return (
                 <tr key={i.id} className="click" onClick={() => nav(`${base}/invoices/${i.id}`)}>
-                  <td><span className="mono">{i.number}</span><span className="l2" style={{ color: 'var(--ink)', fontWeight: 600 }}>{i.customer_name}</span></td>
+                  <td><span className="mono">{i.number}</span>{(i.invoice_ref || i.file_code) && <span className="l2 mono">{[i.invoice_ref && `No. ${i.invoice_ref}`, i.file_code].filter(Boolean).join(' · ')}</span>}<span className="l2" style={{ color: 'var(--ink)', fontWeight: 600 }}>{i.customer_name}</span></td>
                   <td className="right num"><b>{money(i.total, i.currency)}</b></td>
                   <td>{showDue ? <>{fd(i.next_due_date)}{late && <span className="l2" style={{ color: 'var(--bad)', fontWeight: 600 }}>Overdue</span>}</> : <span className="muted">—</span>}</td>
                   <td><StatusPill s={st} /></td>

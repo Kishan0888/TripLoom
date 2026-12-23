@@ -71,9 +71,7 @@ function InvoiceSettings() {
     <fieldset disabled={role !== 'owner'} style={{ border: 0, padding: 0, margin: 0 }}>
       {role !== 'owner' && <OwnerNote />}
       <div className="fgrid">
-        <Field label="Invoice prefix" id="iv-pre"><input className="in mono" id="iv-pre" value={f.invoice_prefix} onChange={s('invoice_prefix')} /></Field>
-        <Field label="Financial year" id="iv-fy"><input className="in mono" id="iv-fy" value={f.fy} onChange={s('fy')} /></Field>
-        <Field label="Next invoice number" id="iv-next" span hint="Assigned automatically when an invoice is created."><input className="in mono" id="iv-next" readOnly value={`${f.invoice_prefix.toUpperCase()}/${f.fy}/${String(org.next_invoice_no).padStart(4, '0')}`} /></Field>
+        <Field label="Invoice code" id="iv-code" span hint="Every new invoice gets a code automatically: INV, the date and a unique number. Your own Invoice No. and File Code are entered on each invoice."><input className="in mono" id="iv-code" readOnly value="INV-YYMMDD-12345" /></Field>
         <Field label="Reminder before due date (days)" id="iv-rem"><input className="in num" id="iv-rem" type="number" value={f.reminder_days} onChange={s('reminder_days')} /></Field>
         <Field label="Default terms" id="iv-terms" span><textarea className="in" id="iv-terms" rows={3} value={f.terms} onChange={s('terms')} /></Field>
       </div>

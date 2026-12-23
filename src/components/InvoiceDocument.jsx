@@ -39,7 +39,9 @@ export default function InvoiceDocument({ org, inv, customer, lines, instalments
         <div className="a4-title">
           <div className="a4-h1">Invoice</div>
           <table className="a4-meta"><tbody>
-            <tr><th>Invoice no.</th><td className="a4-mono">{inv.number}</td></tr>
+            <tr><th>Invoice code</th><td className="a4-mono">{inv.number}</td></tr>
+            {inv.invoice_ref && <tr><th>Invoice No.</th><td className="a4-mono">{inv.invoice_ref}</td></tr>}
+            {inv.file_code && <tr><th>File code</th><td className="a4-mono">{inv.file_code}</td></tr>}
             <tr><th>Issue date</th><td>{fd(inv.issue_date)}</td></tr>
             {!paidInFull && inv.next_due_date && <tr><th>Next due</th><td>{fd(inv.next_due_date)}</td></tr>}
             <tr><th>Currency</th><td>{inv.currency}</td></tr>

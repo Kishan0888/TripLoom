@@ -89,13 +89,19 @@ export async function invoicePdf(d: PdfData): Promise<Uint8Array> {
   }
   const status = invStatus(inv);
   text("INVOICE", W - M, y - 18, { f: bold, s: 20, c: BRAND, right: true });
-  const meta: [string, string][] = [["Invoice no.", inv.number], ["Issue date", fd(inv.issue_date)]];
+  const meta: [string, string][] = [["Invoice code", inv.number], ...(inv.invoice_ref ? [["Invoice No.", String(inv.invoice_ref)]] as [string, string][] : []),
+    ...(inv.file_code ? [["File code", String(inv.file_code)]] as [string, string][] : []), ["Issue date", fd(inv.issue_date)]];
   if (status !== "paid" && status !== "cancelled" && inv.next_due_date) meta.push(["Next due", fd(inv.next_due_date)]);
   meta.push(["Currency", cur], ["Status", ST_LBL[status] ?? status]);
   let my = y - 36;
-  for (const [k, v] of meta) { text(k, W - M - 150, my, { s: 8.5, c: MUTED }); text(v, W - M, my, { f: k === "Invoice no." ? mono : bold, s: 9, right: true }); my -= 13; }
+  // long codes (e.g. a file code) push the label column left, up to 200pt of value; anything longer is set smaller
+  const isCode = (k: string) => k === "Invoice code" || k === "Invoice No." || k === "File code";
+  const vSize = (k: string, v: string) => { const w = (isCode(k) ? mono : bold).widthOfTextAtSize(safe(v), 9); return w > 200 ? 9 * 200 / w : 9; };
+  const vW = Math.max(...meta.map(([k, v]) => Math.min(200, (isCode(k) ? mono : bold).widthOfTextAtSize(safe(v), 9))));
+  const labelX = W - M - Math.max(150, vW + 56);
+  for (const [k, v] of meta) { text(k, labelX, my, { s: 8.5, c: MUTED }); text(v, W - M, my, { f: isCode(k) ? mono : bold, s: vSize(k, v), right: true }); my -= 13; }
   y = Math.min(ly, my) - 10;
-  if (status === "paid") text("PAID", W - M - 150, my - 6, { f: bold, s: 18, c: rgb(0.13, 0.55, 0.3) });
+  if (status === "paid") text("PAID", labelX, my - 6, { f: bold, s: 18, c: rgb(0.13, 0.55, 0.3) });
   hr(y); y -= 16;
 
   // ---- parties

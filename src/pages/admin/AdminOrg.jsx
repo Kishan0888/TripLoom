@@ -67,7 +67,7 @@ export default function AdminOrg() {
           <h2 style={{ margin: '20px 0 12px' }}>Company details</h2>
           <dl className="kv">
             <dt>Billing email</dt><dd>{org.email || '—'}</dd><dt>Phone</dt><dd>{org.phone || '—'}</dd><dt>GSTIN</dt><dd>{org.gstin || '—'}</dd>
-            <dt>Address</dt><dd>{org.address || '—'}</dd><dt>Invoice format</dt><dd className="mono">{org.invoice_prefix}/{org.fy}/{String(org.next_invoice_no).padStart(4, '0')}</dd>
+            <dt>Address</dt><dd>{org.address || '—'}</dd><dt>Invoice format</dt><dd className="mono">INV-YYMMDD-12345 (automatic)</dd>
             <dt>Onboarded</dt><dd>{fd(org.created_at)}</dd><dt>Last activity</dt><dd>{stats?.last_activity ? fd(stats.last_activity) : '—'}</dd>
           </dl>
           <p className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>The operator manages their own invoices, customers and gateway keys. Their financial records stay private to their team.</p>

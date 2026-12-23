@@ -91,7 +91,6 @@ function OnboardModal({ onClose, onDone }) {
       <div className="fgrid">
         <Field label="Company name" id="o-name" span><input className="in" id="o-name" value={f.name} onChange={set('name')} placeholder="e.g. Banyan Tours Pvt Ltd" /></Field>
         <Field label="Workspace address" id="o-slug" hint={`Short name for their link, e.g. banyan-tours → ${window.location.host}/o/${f.slug || 'banyan-tours'}`}><input className="in mono" id="o-slug" value={f.slug} onChange={set('slug')} /></Field>
-        <Field label="Invoice prefix" id="o-pre" hint="Invoices are numbered PREFIX/26-27/0001"><input className="in mono" id="o-pre" value={f.invoice_prefix} onChange={set('invoice_prefix')} placeholder="BT" maxLength={6} /></Field>
         <Field label="Billing email" id="o-email"><input className="in" id="o-email" value={f.email} onChange={set('email')} /></Field>
         <Field label="Phone" id="o-phone"><input className="in" id="o-phone" value={f.phone} onChange={set('phone')} /></Field>
         <Field label="GSTIN" id="o-gst"><input className="in mono" id="o-gst" value={f.gstin} onChange={set('gstin')} /></Field>

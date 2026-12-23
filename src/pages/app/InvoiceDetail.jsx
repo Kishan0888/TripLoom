@@ -83,7 +83,7 @@ export default function InvoiceDetail() {
       <div className="pagehead">
         <div><Link className="crumb" to={`${base}/invoices`}>← Invoices</Link>
           <div className="dhead"><h1 style={{ fontSize: 24 }}>{i.number}</h1><StatusPill s={invStatus(i)} /></div>
-          <p className="sub">{i.customer_name}{i.trip ? ` · ${i.trip}` : ''}</p></div>
+          <p className="sub">{i.customer_name}{i.trip ? ` · ${i.trip}` : ''}{i.invoice_ref ? ` · Invoice No. ${i.invoice_ref}` : ''}{i.file_code ? ` · File code ${i.file_code}` : ''}</p></div>
         <div className="actions">
           <Link className="btn" to={`${base}/invoices/${i.id}/print?print=1`} target="_blank"><Icon name="inv" />Download PDF</Link>
           {(i.status === 'draft' || (i.status === 'sent' && i.display_status !== 'paid' && can(['owner', 'accounts']))) && <Link className="btn" to={`${base}/invoices/${i.id}/edit`}>Edit</Link>}

@@ -123,6 +123,11 @@ Reconciliation lives on the **Payments Received** page (the separate Reconciliat
 
 When a non-INR invoice is paid in INR outside the payment link (e.g. a USD invoice settled by INR bank transfer), *Record payment* → *Received in: INR* calls `record_manual_payment_inr(invoice, amount_cleared, paid_on, method, reference, received_inr)`. The payment clears the invoice in its own currency but is reconciled in INR (`raw.fx.charged_currency = 'INR'`). `record_manual_payment` is unchanged.
 
+## Invoice code, Invoice No. and File Code
+
+- **Invoice code** (`invoices.number`): generated automatically for every organisation as `INV-YYMMDD-NNNNN` (IST date + a random 5-digit number, unique across all organisations; `private.assign_invoice_number`). Invoices created before 23 Dec 2026 keep their old `PREFIX/FY/NNNN` numbers. The organisation's prefix and financial-year settings are no longer used for numbering.
+- **Invoice No.** (`invoices.invoice_ref`, up to 40 characters) and **File Code** (`invoices.file_code`, up to 80) are typed by the person creating the invoice (optional), can be changed on edit (logged in the activity), are searchable in the invoice list, and print on the invoice page, payment page and PDF.
+
 ## Invoice PDF on emails and date format
 
 Every email to the guest (invoice, reminder, cancellation, payment received, payment failed) attaches `Invoice-<number>.pdf`, built by `supabase/functions/mailer/pdf.ts` with the latest payments. If the PDF can't be built the email still goes. Dates in the app, emails and PDF are shown as DD-MM-YYYY.
