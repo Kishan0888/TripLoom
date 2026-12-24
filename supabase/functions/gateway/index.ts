@@ -299,6 +299,17 @@ async function initiate(req: Request) {
           fx = { invoice_amount: amount, invoice_currency: inv.currency, rate: q.rate, charged_amount: chargeAmt, charged_currency: "INR", source: q.source, as_of: q.as_of };
         } catch (e) { return await startFail(`American Express: ${(e as Error).message}`, null); }
       }
+      if (pub.integration === "direct") {
+        // Direct API (card form on the payment page): an AMEX session is created now and the card goes into it from card/amex.
+        const s = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/session`, { method: "POST",
+          headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" },
+          body: JSON.stringify({ session: { authenticationLimit: 25 } }) });
+        const sj = await s.json().catch(() => ({}));
+        if (!s.ok || sj.result === "ERROR" || !sj.session?.id) return await startFail(`American Express: ${sj.error?.explanation ?? sj.error?.cause ?? "could not start the payment"}`, sj);
+        await db.from("gateway_orders").update({ gateway_ref: sj.session.id,
+          response: { direct: { amount: chargeAmt, currency: chargeCur, tries: 0 }, ...(fx ? { fx } : {}) } }).eq("order_id", orderId);
+        return json({ type: "amex_card", order: orderId, amount: chargeAmt, currency: chargeCur, invoice_amount: amount, invoice_currency: inv.currency });
+      }
       const r = await fetch(`${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/session`, { method: "POST",
         headers: { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" },
         body: JSON.stringify({ apiOperation: "INITIATE_CHECKOUT",
@@ -490,6 +501,10 @@ async function handleReturn(provider: string, req: Request, url: URL) {
       const host = mpgsHost(pub.host);
       const auth = { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" };
       const orderUrl = `${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}/order/${encodeURIComponent(ctx.order.order_id)}`;
+      if (pub.integration === "direct" && ctx.order.response?.direct) {
+        const stop = await amexDirectAuthorize(ctx, auth, orderUrl);
+        if (stop) return stop;
+      }
       const r = await fetch(orderUrl, { headers: auth });
       const o = await r.json().catch(() => ({}));
       const txs: any[] = Array.isArray(o.transaction) ? o.transaction : [];
@@ -579,6 +594,145 @@ async function handleReturn(provider: string, req: Request, url: URL) {
   return back(ctx, "failed");
 }
 
+/* ======================= American Express Direct API (card form on the payment page) ======================= */
+// For AMEX accounts set to "Direct API" (merchants AMEX enabled for the Web Services API, without Hosted Checkout).
+// Card details: the browser sends them once to card/amex, which puts them straight into the AMEX session (Update Session)
+// and holds them only in memory for that one request. They are never written to the database, never logged and never
+// returned. Every later step (3-D Secure, Authorize, Capture) uses only the AMEX session id; the session expires at AMEX.
+const AMEX_DS_FAIL: Record<string, string> = {
+  AUTHENTICATION_FAILED: "the card could not be verified (SafeKey / 3-D Secure failed)",
+  AUTHENTICATION_REJECTED: "the card issuer rejected the verification",
+  AUTHENTICATION_ATTEMPTED: "the card verification was not completed",
+  AUTHENTICATION_NOT_SUPPORTED: "this card can't be verified with SafeKey / 3-D Secure",
+  AUTHENTICATION_UNAVAILABLE: "card verification is unavailable for this card right now",
+  AUTHENTICATION_NOT_IN_EFFECT: "this card can't be verified with SafeKey / 3-D Secure",
+  AUTHENTICATION_PENDING: "the verification step was not completed",
+};
+const luhn = (n: string) => {
+  let s = 0;
+  for (let i = 0; i < n.length; i++) { let d = Number(n[n.length - 1 - i]); if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; }
+  return s % 10 === 0;
+};
+function amexDevice(req: Request, b: any) {
+  const n = (v: unknown, lo: number, hi: number) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo && x <= hi ? x : undefined; };
+  const br = b?.browser ?? {};
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+  return {
+    browser: "MOZILLA",
+    browserDetails: {
+      "3DSecureChallengeWindowSize": "FULL_SCREEN", acceptHeaders: (req.headers.get("accept") || "text/html").slice(0, 200),
+      colorDepth: n(br.colorDepth, 1, 64) ?? 24, javaEnabled: false, language: String(br.language || "en-IN").slice(0, 8),
+      screenHeight: n(br.screenHeight, 1, 20000) ?? 800, screenWidth: n(br.screenWidth, 1, 20000) ?? 1280, timeZone: n(br.timeZone, -900, 900) ?? -330,
+    },
+    ...(/^[0-9a-f.:]{3,45}$/i.test(ip) ? { ipAddress: ip } : {}),
+  };
+}
+const redirectHtml = (j: any) => String(j?.authentication?.redirect?.html ?? j?.authentication?.redirectHtml ?? "");
+
+async function amexCard(req: Request) {
+  const b = await req.json().catch(() => ({}));
+  const ctx = await loadOrder(String(b?.order ?? ""));
+  const pub = ctx?.acct?.public_config || {}, sec = ctx?.acct?.secret_config || {};
+  const d = ctx?.order?.response?.direct;
+  if (!ctx || ctx.order.provider !== "amex" || pub.integration !== "direct" || !d || !ctx.order.gateway_ref) return json({ error: "This payment can't continue. Please start again." }, 400);
+  if (ctx.order.status !== "initiated") return json({ error: "This payment has already been completed or closed. Please start again." }, 400);
+  if (Date.now() - new Date(ctx.order.created_at).getTime() > 30 * 60 * 1000) return json({ error: "This payment has expired. Please start again." }, 400);
+  const host = mpgsHost(pub.host);
+  const auth = { Authorization: basic(`merchant.${pub.merchant_id}`, sec.api_password), "Content-Type": "application/json" };
+  const base = `${host}/api/rest/version/${MPGS_V}/merchant/${encodeURIComponent(pub.merchant_id)}`;
+  const session = { id: ctx.order.gateway_ref };
+  const saveDirect = (patch: Record<string, unknown>) =>
+    db.from("gateway_orders").update({ response: { ...ctx.order.response, direct: { ...d, ...patch } } }).eq("order_id", ctx.order.order_id);
+  const amexFail = async (msg: string, raw: unknown, key: string) => {
+    await logFail(ctx, "failed", msg, "American Express", null, raw, `amex:${ctx.order.order_id}:${key}`);
+    return json({ error: msg });
+  };
+
+  if (b?.step === "authenticate") {
+    // after the card issuer's device check: ask AMEX for the SafeKey challenge (or a frictionless result)
+    if (!d.tx || !d.ready) return json({ error: "Please enter your card details again." }, 400);
+    const r = await fetch(`${base}/order/${encodeURIComponent(ctx.order.order_id)}/transaction/${encodeURIComponent(d.tx)}`, {
+      method: "PUT", headers: auth,
+      body: JSON.stringify({ apiOperation: "AUTHENTICATE_PAYER", session, order: { amount: Number(d.amount).toFixed(2), currency: d.currency },
+        authentication: { redirectResponseUrl: `${FN}/return/amex?o=${ctx.order.order_id}&d=1` }, device: amexDevice(req, b) }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.result === "ERROR" || j.response?.gatewayRecommendation === "DO_NOT_PROCEED") {
+      return await amexFail(`Declined: ${j.error?.explanation ?? AMEX_DS_FAIL[j.transaction?.authenticationStatus] ?? "the card could not be verified"}.`,
+        { error: j.error ?? null, response: j.response ?? null, status: j.transaction?.authenticationStatus ?? null }, `auth${d.tries}`);
+    }
+    const html = redirectHtml(j);
+    if (!html && j.transaction?.authenticationStatus === "AUTHENTICATION_SUCCESSFUL") return json({ step: "done", url: `${FN}/return/amex?o=${ctx.order.order_id}&d=1` });
+    if (!html) return await amexFail("Declined: the card issuer did not start the verification step.", { response: j.response ?? null, status: j.transaction?.authenticationStatus ?? null }, `auth${d.tries}`);
+    return json({ step: "challenge", html });
+  }
+
+  // card details -> AMEX session -> Initiate Authentication
+  const tries = Number(d.tries ?? 0);
+  if (tries >= 3) return json({ error: "Too many attempts for this payment. Please close this window and start again." }, 429);
+  const { data: recent } = await db.from("gateway_orders").select("response").eq("invoice_id", ctx.order.invoice_id).eq("provider", "amex")
+    .gte("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString());
+  if ((recent ?? []).reduce((a: number, o: any) => a + Number(o.response?.direct?.tries ?? 0), 0) >= 10) {
+    return json({ error: "Too many card attempts on this invoice in the last hour. Please try again later." }, 429);
+  }
+  const number = String(b?.card?.number ?? "").replace(/[\s-]/g, "");
+  const month = Number(b?.card?.month), yy = Number(String(b?.card?.year ?? "").slice(-2)), cvv = String(b?.card?.cvv ?? "").trim();
+  const now = new Date(), curYY = now.getUTCFullYear() % 100, curM = now.getUTCMonth() + 1;
+  if (!/^\d{13,19}$/.test(number) || !luhn(number)) return json({ error: "Please check the card number." }, 400);
+  if (!(month >= 1 && month <= 12) || !(yy >= 0 && yy <= 99) || yy < curYY || (yy === curYY && month < curM)) return json({ error: "Please check the expiry date." }, 400);
+  if (!/^\d{3,4}$/.test(cvv)) return json({ error: "Please check the CVV / security code." }, 400);
+  const tx = `3ds-${tries + 1}`;
+  await saveDirect({ tries: tries + 1, tx, ready: false });
+  const u = await fetch(`${base}/session/${encodeURIComponent(session.id)}`, {
+    method: "PUT", headers: auth,
+    body: JSON.stringify({
+      sourceOfFunds: { type: "CARD", provided: { card: { number, expiry: { month: String(month).padStart(2, "0"), year: String(yy).padStart(2, "0") }, securityCode: cvv } } },
+      order: { id: ctx.order.order_id, amount: Number(d.amount).toFixed(2), currency: d.currency },
+      authentication: { acceptVersions: "3DS1,3DS2", channel: "PAYER_BROWSER", purpose: "PAYMENT_TRANSACTION" },
+    }),
+  });
+  const uj = await u.json().catch(() => ({}));
+  if (!u.ok || uj.result === "ERROR") return await amexFail(`Declined: ${uj.error?.explanation ?? "the card details were not accepted"}.`, { error: uj.error ?? null }, `card${tries + 1}`);
+  const r = await fetch(`${base}/order/${encodeURIComponent(ctx.order.order_id)}/transaction/${encodeURIComponent(tx)}`, {
+    method: "PUT", headers: auth,
+    body: JSON.stringify({ apiOperation: "INITIATE_AUTHENTICATION", session, order: { currency: d.currency },
+      authentication: { acceptVersions: "3DS1,3DS2", channel: "PAYER_BROWSER", purpose: "PAYMENT_TRANSACTION" } }),
+  });
+  const j = await r.json().catch(() => ({}));
+  const st = j.transaction?.authenticationStatus ?? j.order?.authenticationStatus;
+  if (!r.ok || j.result === "ERROR" || j.response?.gatewayRecommendation === "DO_NOT_PROCEED" || (st && st !== "AUTHENTICATION_AVAILABLE")) {
+    return await amexFail(`Declined: ${j.error?.explanation ?? AMEX_DS_FAIL[st] ?? "the card can't be used for this payment"}.`,
+      { error: j.error ?? null, response: j.response ?? null, status: st ?? null }, `init${tries + 1}`);
+  }
+  await saveDirect({ tries: tries + 1, tx, ready: true });
+  return json({ step: "method", html: redirectHtml(j) });
+}
+
+// Return from the SafeKey step (card issuer -> redirectResponseUrl). Authorises only a successfully authenticated payment.
+// Returns a Response to stop (declined), or null to let the usual AMEX checks run (ECI 05, then capture or void, then record).
+async function amexDirectAuthorize(ctx: Ctx, auth: Record<string, string>, orderUrl: string): Promise<Response | null> {
+  const d = ctx.order.response.direct;
+  const o = await (await fetch(orderUrl, { headers: auth })).json().catch(() => ({}));
+  const txs: any[] = Array.isArray(o.transaction) ? o.transaction : [];
+  if (txs.some((t) => t.transaction?.type === "AUTHORIZATION")) return null; // already authorised (the result was posted twice)
+  const a = txs.filter((t) => t.transaction?.type === "AUTHENTICATION" && (!d.tx || t.transaction?.id === d.tx)).pop();
+  const st = a?.transaction?.authenticationStatus ?? o.authenticationStatus ?? null;
+  if (st !== "AUTHENTICATION_SUCCESSFUL") {
+    await mark(ctx, "declined", { ...ctx.order.response, authentication: { status: st, recommendation: a?.response?.gatewayRecommendation ?? null } });
+    await logFail(ctx, "failed", `Declined: ${AMEX_DS_FAIL[st] ?? "the card verification was not completed"}.`, "American Express", null,
+      { status: st, response: a?.response ?? null }, `amex:${ctx.order.order_id}:3ds`);
+    return back(ctx, "failed");
+  }
+  const r = await fetch(`${orderUrl}/transaction/authz-${Number(d.tries ?? 1)}`, {
+    method: "PUT", headers: auth,
+    body: JSON.stringify({ apiOperation: "AUTHORIZE", session: { id: ctx.order.gateway_ref }, sourceOfFunds: { type: "CARD" },
+      authentication: { transactionId: d.tx }, order: { amount: Number(d.amount).toFixed(2), currency: d.currency, reference: ctx.order.order_id },
+      transaction: { reference: ctx.order.order_id } }),
+  });
+  await r.json().catch(() => ({})); // the order is read back next and judged from the gateway's own record
+  return null;
+}
+
 /* ======================= server-to-server webhooks ======================= */
 async function handleWebhook(provider: string, req: Request) {
   const raw = await req.text();
@@ -629,6 +783,7 @@ Deno.serve(async (req) => {
     if (action === "fail" && provider === "razorpay" && req.method === "POST") return await failRazorpay(req);
     if (action === "return") return await handleReturn(provider, req, url);
     if (action === "webhook" && req.method === "POST") return await handleWebhook(provider, req);
+    if (action === "card" && provider === "amex" && req.method === "POST") return await amexCard(req);
     return json({ error: "Not found" }, 404);
   } catch (err) {
     console.error(action, provider, err);

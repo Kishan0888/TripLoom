@@ -123,6 +123,20 @@ Reconciliation lives on the **Payments Received** page (the separate Reconciliat
 
 When a non-INR invoice is paid in INR outside the payment link (e.g. a USD invoice settled by INR bank transfer), *Record payment* → *Received in: INR* calls `record_manual_payment_inr(invoice, amount_cleared, paid_on, method, reference, received_inr)`. The payment clears the invoice in its own currency but is reconciled in INR (`raw.fx.charged_currency = 'INR'`). `record_manual_payment` is unchanged.
 
+## American Express: Hosted Checkout or Direct API
+
+Each AMEX gateway has an **Integration type** (Settings → Payment gateways → American Express):
+
+- **Hosted Checkout** (default; accounts saved before 24 Dec 2026 have none set and stay on it): the guest enters the card on AMEX's own page (`INITIATE_CHECKOUT`). Used by Banyan Tours.
+- **Direct API** (for merchant IDs AMEX enabled for the Web Services API only, e.g. Shakti Tours): the guest enters the card in a form on the payment page (`src/components/AmexCardForm.jsx`).
+  1. `initiate` creates an AMEX session (Create Session) and returns `type: amex_card`.
+  2. `POST /gateway/card/amex` with the card: the card goes straight into the AMEX session (Update Session) and is held only in memory for that request; then `INITIATE_AUTHENTICATION` (session id only). The browser runs the issuer's device check (hidden frame).
+  3. `POST /gateway/card/amex` `{step: "authenticate"}`: `AUTHENTICATE_PAYER` (session id + browser details); the browser shows the SafeKey challenge page.
+  4. The issuer returns the guest to `/gateway/return/amex?o=…&d=1`: only `AUTHENTICATION_SUCCESSFUL` is authorised (`AUTHORIZE` with the session id), then the same checks as Hosted Checkout run: ECI 05 or void, capture, record.
+  - Card number, expiry and CVV are never written to the database or logs and never returned; the form clears them as soon as they are sent. AMEX's session expires on its own.
+  - Limits: 3 card attempts per payment, 10 per invoice per hour, payment expires after 30 minutes.
+  - Taking card details through your own server brings PCI DSS obligations; confirm them with AMEX before going live.
+
 ## Invoice code, Invoice No. and File Code
 
 - **Invoice code** (`invoices.number`): generated automatically for every organisation as `INV-YYMMDD-NNNNN` (IST date + a random 5-digit number, unique across all organisations; `private.assign_invoice_number`). Invoices created before 23 Dec 2026 keep their old `PREFIX/FY/NNNN` numbers. The organisation's prefix and financial-year settings are no longer used for numbering.

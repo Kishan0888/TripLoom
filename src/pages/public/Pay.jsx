@@ -6,6 +6,7 @@ import { Loading, Icon, Modal, When, InstPill } from '../../components/ui';
 import { OrgLogo } from '../../components/LogoUpload';
 import { money, fd, r2 } from '../../lib/format';
 import { GATEWAY_FN, GatewayMark, PROVIDERS, loadScript } from '../../lib/gateways';
+import AmexCardForm from '../../components/AmexCardForm';
 
 export default function Pay() {
   const { token } = useParams();
@@ -14,6 +15,7 @@ export default function Pay() {
   const [gw, setGw] = useState(null);
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(null);
+  const [amexCard, setAmexCard] = useState(null); // American Express Direct API: card form
   const [result, setResult] = useState(null);
   const [err, setErr] = useState(null);
   const { data, loading, reload } = useLoad(async () => {
@@ -62,6 +64,7 @@ export default function Pay() {
         await loadScript('https://sdk.cashfree.com/js/v3/cashfree.js');
         window.Cashfree({ mode: j.mode }).checkout({ paymentSessionId: j.payment_session_id, redirectTarget: '_self' }); return;
       }
+      if (j.type === 'amex_card') { setAmexCard(j); setBusy(false); return; }
       if (j.type === 'mpgs') {
         await loadScript(`${j.host}/static/checkout/checkout.min.js`);
         window.Checkout.configure({ session: { id: j.session_id } });
@@ -193,6 +196,8 @@ export default function Pay() {
           </p>
         </div>
       )}
+      {amexCard && <AmexCardForm order={amexCard.order} amount={amexCard.amount} currency={amexCard.currency}
+        invoiceAmount={amexCard.invoice_amount} invoiceCurrency={amexCard.invoice_currency} onClose={() => setAmexCard(null)} />}
       {demo !== null && (
         <Modal title="Demo checkout" onClose={() => setDemo(null)}
           footer={<><button className="btn danger" onClick={() => demoOutcome(false)}>Payment fails</button><button className="btn primary" onClick={() => demoOutcome(true)}>Payment succeeds</button></>}>

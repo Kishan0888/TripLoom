@@ -136,7 +136,7 @@ function GatewayModal({ provider, existing, onClose, onSaved }) {
     if (e.length) { setErr(e); return; }
     setBusy(true);
     const pub = {}, sec = {};
-    P.fields.forEach((fl) => { const v = String(f.values[fl.k] ?? '').trim(); (fl.secret ? sec : pub)[fl.k] = v; });
+    P.fields.forEach((fl) => { const v = String(f.values[fl.k] || fl.def || '').trim(); (fl.secret ? sec : pub)[fl.k] = v; });
     const { error } = await supabase.rpc('save_gateway', { p_org: org.id, p_id: existing?.id ?? null, p_provider: provider, p_label: f.label.trim() || P.name,
       p_env: f.environment, p_public: pub, p_secret: sec, p_currencies: f.currencies, p_fee_pct: f.fee_pct === '' ? null : Number(f.fee_pct), p_enabled: f.enabled });
     setBusy(false);
@@ -154,8 +154,9 @@ function GatewayModal({ provider, existing, onClose, onSaved }) {
         {P.fields.map((fl) => (
           <Field key={fl.k} label={`${fl.label}${fl.required ? '' : ' (optional)'}`} id={`gw-${fl.k}`} span={fl.k === 'payment_url'}
             hint={fl.secret && saved.has(fl.k) ? 'Saved. Leave blank to keep the current value.' : fl.hint}>
-            <input className="in mono" id={`gw-${fl.k}`} type={fl.secret ? 'password' : 'text'} autoComplete="off" value={f.values[fl.k] ?? ''}
-              placeholder={fl.secret && saved.has(fl.k) ? '•••••••••••• saved' : fl.ph || ''} onChange={(e) => setVal(fl.k, e.target.value)} />
+            {fl.options ? <select className="in" id={`gw-${fl.k}`} value={f.values[fl.k] || fl.def} onChange={(e) => setVal(fl.k, e.target.value)}>{fl.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            : <input className="in mono" id={`gw-${fl.k}`} type={fl.secret ? 'password' : 'text'} autoComplete="off" value={f.values[fl.k] ?? ''}
+              placeholder={fl.secret && saved.has(fl.k) ? '•••••••••••• saved' : fl.ph || ''} onChange={(e) => setVal(fl.k, e.target.value)} />}
           </Field>
         ))}
         {P.urls.map((u) => (
