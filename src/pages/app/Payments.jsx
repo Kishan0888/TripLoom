@@ -130,7 +130,7 @@ function CreditModal({ p, onClose, onSaved }) {
     <Modal title="Log bank credit" sub={`${p.customer_name} · ${p.invoice_number}`} onClose={onClose}
       footer={<><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Mark as reconciled'}</button></>}>
       <dl className="kv" style={{ background: 'var(--surface-2)', padding: '12px 14px', borderRadius: 10 }}>
-        <dt>Payment</dt><dd>{money(p.amount, p.currency)} on {fd(istDate(p.paid_at))}</dd><dt>Gateway ref.</dt><dd className="mono">{p.tracking_id}</dd><dt>Expected net</dt><dd className="num">{money(expected, cur)}{cur !== 'INR' && <span className="muted"> (≈ {money(p.net_inr, 'INR')} at {Number(p.fx_rate)})</span>}</dd>
+        <dt>Payment</dt><dd>{money(p.amount, p.currency)} on {fd(istDate(p.paid_at))}</dd><dt>Gateway ref.</dt><dd className="mono">{p.tracking_id}</dd><dt>Expected net</dt><dd className="num">{money(expected, cur)}</dd>
       </dl>
       <div className="fgrid">
         <Field label="Credit date" id="lc-date"><input className="in" id="lc-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
