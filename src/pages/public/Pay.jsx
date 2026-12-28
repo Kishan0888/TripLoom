@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import './pay.css';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase, callFunction } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
@@ -7,6 +8,9 @@ import { OrgLogo } from '../../components/LogoUpload';
 import { money, fd, r2 } from '../../lib/format';
 import { GATEWAY_FN, GatewayMark, PROVIDERS, loadScript } from '../../lib/gateways';
 import AmexCardForm from '../../components/AmexCardForm';
+
+// What the customer reads under each payment option (the gateway blurbs are written for the operator).
+const GUEST_LINE = { amex: 'American Express cards' };
 
 export default function Pay() {
   const { token } = useParams();
@@ -23,10 +27,16 @@ export default function Pay() {
     if (error) throw error; return d;
   }, [token]);
   useEffect(() => { if (data?.gateways?.length && !gw) setGw(data.gateways[0].id); }, [data, gw]);
+  // An invoice reads like paper: this page (and its pop-ups) stay light even when the device is in dark mode.
+  useEffect(() => {
+    const el = document.documentElement, prev = el.getAttribute('data-theme');
+    el.setAttribute('data-theme', 'light');
+    return () => { if (prev === null) el.removeAttribute('data-theme'); else el.setAttribute('data-theme', prev); };
+  }, []);
 
   const back = sp.get('status');
-  if (loading && !data) return <div className="co" style={{ justifyContent: 'center' }}><Loading label="Loading your invoice" /></div>;
-  if (!data) return <Shell><div className="cobody" style={{ textAlign: 'center' }}><h2>This payment link isn’t active</h2><p className="sub">It may have been cancelled or replaced. Please contact the tour operator who sent it.</p></div></Shell>;
+  if (loading && !data) return <Shell><div className="pv-state"><Loading label="Loading your invoice" /></div></Shell>;
+  if (!data) return <Shell><div className="pv-doc pv-state"><h2>This payment link isn’t active</h2><p>It may have been cancelled or replaced. Please contact the company that sent it.</p></div></Shell>;
 
   const { invoice: i, org, lines, instalments, gateways } = data;
   // A pay button per unpaid schedule. Payments apply to schedules in order, so a later schedule's button also covers any unpaid ones before it.
@@ -106,96 +116,183 @@ export default function Pay() {
   }
 
   const success = result || back === 'success';
+  const paidInFull = Number(i.due) <= 0.005;
+  const canPay = !success && back !== 'pending' && !paidInFull;
+  const next = unpaid[0];
+  const dueDate = i.next_due_date || rows[rows.length - 1]?.due_date;
+  const status = paidInFull ? ['paid', 'Paid'] : i.display_status === 'overdue' ? ['overdue', 'Overdue'] : Number(i.paid) > 0 ? ['part', 'Partly paid'] : ['due', 'Unpaid'];
+  const c = data.customer || {};
+  const custAddr = [c.address_line1, c.address_line2, [c.city, c.state, c.zip].filter(Boolean).join(', '), c.country].filter(Boolean);
+  const payments = data.payments || [];
+  const provName = chosen ? PROVIDERS[chosen.provider]?.name ?? chosen.label : 'the payment provider';
+  const pdf = `/p/${token}/invoice?print=1`;
+
   return (
     <Shell org={org}>
-      {success ? (
-        <div className="cobody" style={{ textAlign: 'center', alignItems: 'center' }}>
-          <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'var(--good-soft)', color: 'var(--good)', display: 'grid', placeItems: 'center', fontSize: 26, fontWeight: 700 }}>✓</div>
-          <h2 style={{ fontSize: 22 }}>Payment received</h2>
-          <p className="sub">{result ? `${money(result.amount, result.currency)} paid. ` : ''}Thank you. {org.name} has been notified.</p>
-          <dl className="kv" style={{ textAlign: 'left', width: '100%', background: 'var(--surface-2)', padding: 14, borderRadius: 10 }}>
-            {result && <><dt>Reference</dt><dd className="mono">{result.order_id}</dd></>}
-            <dt>Invoice</dt><dd>{i.number}</dd><dt>Balance left</dt><dd>{money(Math.max(0, i.due), i.currency)}</dd>
-          </dl>
-          <div style={{ display: 'flex', gap: 8 }}><a className="btn" href={`/p/${token}/invoice?print=1`} target="_blank" rel="noreferrer">Download invoice (PDF)</a><button className="btn primary" onClick={() => { setResult(null); setSp({}); }}>Done</button></div>
-        </div>
-      ) : back === 'pending' ? (
-        <div className="cobody" style={{ textAlign: 'center' }}>
-          <h2 style={{ fontSize: 22 }}>Thanks, we’re confirming your payment</h2>
-          <p className="sub">{org.name} will update this invoice as soon as the payment is confirmed. You can close this page.</p>
-          <button className="btn" style={{ alignSelf: 'center' }} onClick={() => { setSp({}); reload(); }}>Back to invoice</button>
-        </div>
-      ) : Number(i.due) <= 0.005 ? (
-        <div className="cobody" style={{ textAlign: 'center' }}><h2 style={{ fontSize: 22 }}>This invoice is paid in full</h2><p className="sub">Thank you. Nothing more is due on {i.number}.</p>
-          <a className="btn" style={{ alignSelf: 'center' }} href={`/p/${token}/invoice?print=1`} target="_blank" rel="noreferrer">Download invoice (PDF)</a></div>
-      ) : (
-        <div className="cobody">
-          {(back === 'failed' || back === 'cancelled') && <div className="alert bad">{back === 'cancelled' ? 'The payment was cancelled. You have not been charged.' : 'The payment didn’t go through. Please try again or choose another option.'}</div>}
-          <div className="pinv-head">
-            <div><span className="eyebrow">Invoice</span><h2 className="mono" style={{ fontSize: 19, marginTop: 4 }}>{i.number}</h2>
-              <p className="sub" style={{ fontSize: 13 }}>Issued {fd(i.issue_date)}{i.trip ? ` · ${i.trip}` : ''}</p></div>
-            <div className="pinv-bill"><span className="eyebrow">Bill to</span><b>{i.customer_name}</b>{data.customer?.company && <span>{data.customer.company}</span>}</div>
-          </div>
-          <div className="tw"><table className="t pinv-lines"><thead><tr><th>Description</th><th className="right">Amount</th></tr></thead>
-            <tbody>{lines.map((l, k) => <tr key={k}><td>{l.description}{Number(l.qty) !== 1 && <span className="l2">{Number(l.qty)} × {money(l.rate, i.currency)}</span>}</td><td className="right num">{money(Number(l.qty) * Number(l.rate), i.currency)}</td></tr>)}</tbody>
-            <tfoot>
-              {Number(i.tax) > 0 && <tr><td className="right">Tax ({Number(i.tax_pct)}%)</td><td className="right num">{money(i.tax, i.currency)}</td></tr>}
-              <tr><td className="right">Invoice total</td><td className="right num">{money(i.total, i.currency)}</td></tr>
-              {Number(i.paid) > 0 && <tr><td className="right">Paid so far</td><td className="right num">{money(i.paid, i.currency)}</td></tr>}
-              <tr className="pinv-due"><td className="right">Balance due</td><td className="right num">{money(i.due, i.currency)}</td></tr>
-            </tfoot></table></div>
-          {i.notes && <p className="sub" style={{ fontSize: 13 }}>{i.notes}</p>}
-
-          {!isDemo && gateways.length > 1 && (
-            <div><span className="eyebrow">Pay with</span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                {gateways.map((g) => (
-                  <label key={g.id} className={`opt ${gw === g.id ? 'on' : ''}`}>
-                    <input type="radio" name="gw" id={`gw-${g.id}`} checked={gw === g.id} onChange={() => setGw(g.id)} />
-                    <GatewayMark provider={g.provider} size={30} />
-                    <div className="grow"><b>{g.label}</b><div className="muted" style={{ fontSize: 12.5 }}>{PROVIDERS[g.provider]?.blurb.split('.')[0]}</div></div>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {!isDemo && chosen?.charge_currency && chosen.charge_currency !== i.currency && (
-            <div className="alert info">{PROVIDERS[chosen.provider]?.name ?? chosen.label} charges in {chosen.charge_currency}. The {i.currency} amount is converted to {chosen.charge_currency} at the current exchange rate when you click Pay, and you’ll see the exact {chosen.charge_currency} amount on the next page before you pay.</div>
-          )}
-          {err && <div className="alert bad">{err}</div>}
-          {noGateway ? (
-            <div className="alert warn">Online payment isn’t available for {i.currency} invoices yet. Please contact {org.name}{org.email ? ` at ${org.email}` : ''} to arrange payment.</div>
-          ) : rows.length === 1 || unpaid.length === 1 ? (
-            <div className="pinv-one">
-              {rows.length > 1 && <div className="pinv-sched-note"><b>{unpaid[0].label}</b> · due {fd(unpaid[0].due_date)}{unpaid[0].status === 'overdue' && <> · <When due={unpaid[0].due_date} /></>}</div>}
-              {rows.length === 1 && <div className="pinv-sched-note">Due {fd(unpaid[0].due_date)}{unpaid[0].status === 'overdue' && <> · <When due={unpaid[0].due_date} /></>}</div>}
-              <button className="btn primary paybtn" onClick={() => pay(`upto:${unpaid[0].id}`)} disabled={busy}><Icon name="lock" />{busy ? 'Opening secure payment…' : `Pay ${money(unpaid[0].covers, i.currency)} securely`}</button>
-            </div>
-          ) : (
-            <div><span className="eyebrow">Payment schedule</span>
-              <div className="pinv-sched">
-                {rows.map((s) => (
-                  <div className={`pinv-row ${s.rem > 0.005 ? '' : 'done'}`} key={s.id}>
-                    <div className="grow"><b>{s.label}</b>
-                      <div className="muted" style={{ fontSize: 12.5 }}>{s.rem > 0.005 ? <>Due {fd(s.due_date)}{s.status === 'overdue' && <> · <When due={s.due_date} /></>}</> : 'Paid'}{s.status === 'part' && ` · ${money(s.paid_amount, i.currency)} paid`}</div>
-                      {s.rem > 0.005 && s.before && <div className="muted" style={{ fontSize: 12 }}>Includes the earlier unpaid schedule{unpaid.indexOf(s) > 1 ? 's' : ''}</div>}
-                    </div>
-                    <span className="num" style={{ fontWeight: 600 }}>{money(s.amount, i.currency)}</span>
-                    {s.rem > 0.005
-                      ? <button className="btn primary sm" onClick={() => pay(`upto:${s.id}`)} disabled={busy}>{busyFor(`upto:${s.id}`) ? 'Opening…' : `Pay ${money(s.covers, i.currency)}`}</button>
-                      : <InstPill s="paid" />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          <a className="link" style={{ alignSelf: 'flex-start' }} href={`/p/${token}/invoice?print=1`} target="_blank" rel="noreferrer">Download invoice (PDF)</a>
-          <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>
-            {isDemo ? 'Demo checkout: no card will be charged.' : `Processed securely by ${chosen ? PROVIDERS[chosen.provider]?.name ?? chosen.label : 'the payment provider'}. Your card details are never shared with ${org.name}.`}
-          </p>
+      {success && (
+        <div className="pv-banner good" role="status">
+          <span className="pv-banner-ico">✓</span>
+          <div className="grow"><b>Payment received{result ? `: ${money(result.amount, result.currency)}` : ''}</b>
+            <div>Thank you. {org.name} has been notified.{result ? <> Reference <span className="mono">{result.order_id}</span>.</> : ''} Balance left: {money(Math.max(0, i.due), i.currency)}.</div></div>
+          <button className="pv-btn" onClick={() => { setResult(null); setSp({}); }}>Done</button>
         </div>
       )}
+      {back === 'pending' && (
+        <div className="pv-banner info" role="status"><div className="grow"><b>Thanks, we’re confirming your payment</b>
+          <div>{org.name} will update this invoice as soon as the payment is confirmed. You can close this page.</div></div>
+          <button className="pv-btn" onClick={() => { setSp({}); reload(); }}>Back to invoice</button></div>
+      )}
+      {(back === 'failed' || back === 'cancelled') && !success && (
+        <div className="pv-banner bad" role="alert"><div className="grow"><b>{back === 'cancelled' ? 'Payment cancelled' : 'Payment not completed'}</b>
+          <div>{back === 'cancelled' ? 'The payment was cancelled. You have not been charged.' : 'The payment didn’t go through. Please try again or choose another option.'}</div></div></div>
+      )}
+
+      <article className="pv-doc">
+        <header className="pv-head">
+          <div>
+            <div className="pv-title"><h1>Invoice</h1><span className={`pv-status ${status[0]}`}>{status[1]}</span></div>
+            <div className="pv-num">{i.number}</div>
+          </div>
+          <div className="pv-actions">
+            <a className="pv-btn" href={pdf} target="_blank" rel="noreferrer"><Icon name="eye" />View PDF</a>
+            <a className="pv-btn" href={pdf} target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>Download PDF</a>
+          </div>
+        </header>
+
+        <section className="pv-parties">
+          <div className="pv-party">
+            <h4>From</h4>
+            <b>{org.name}</b>
+            {org.address && <p>{org.address}</p>}
+            {org.email && <p>{org.email}</p>}
+            {org.phone && <p>{org.phone}</p>}
+            {org.gstin && <p>GSTIN: <span className="mono">{org.gstin}</span></p>}
+          </div>
+          <div className="pv-party">
+            <h4>Bill to</h4>
+            <b>{c.company || i.customer_name}</b>
+            {c.company && <p>{i.customer_name}</p>}
+            {custAddr.map((l, k) => <p key={k}>{l}</p>)}
+            {(c.email || i.customer_email) && <p>{c.email || i.customer_email}</p>}
+            {c.phone && <p>{c.phone}</p>}
+            {c.tax_id && <p>Tax ID: <span className="mono">{c.tax_id}</span></p>}
+          </div>
+          <dl className="pv-meta">
+            <dt>Invoice code</dt><dd className="mono">{i.number}</dd>
+            {i.invoice_ref && <><dt>Invoice No.</dt><dd className="mono">{i.invoice_ref}</dd></>}
+            {i.file_code && <><dt>File code</dt><dd className="mono">{i.file_code}</dd></>}
+            <dt>Invoice date</dt><dd>{fd(i.issue_date)}</dd>
+            {!paidInFull && dueDate && <><dt>Payment due</dt><dd>{fd(dueDate)}</dd></>}
+            <dt>Currency</dt><dd>{i.currency}</dd>
+          </dl>
+        </section>
+
+        <div className="pv-body">
+          <div className="pv-main">
+            <section>
+              <h3 className="pv-h">Services</h3>
+              <table className="pv-table pv-items">
+                <thead><tr><th className="c-n">#</th><th>Description</th><th className="r c-q">Qty</th><th className="r c-q">Rate</th><th className="r">Amount</th></tr></thead>
+                <tbody>{lines.map((l, k) => (
+                  <tr key={k}>
+                    <td className="c-n">{k + 1}</td>
+                    <td>{l.description}<span className="pv-sm">{Number(l.qty)} × {money(l.rate, i.currency)}</span></td>
+                    <td className="r c-q num">{Number(l.qty)}</td>
+                    <td className="r c-q num">{money(l.rate, i.currency)}</td>
+                    <td className="r num">{money(Number(l.qty) * Number(l.rate), i.currency)}</td>
+                  </tr>))}
+                </tbody>
+              </table>
+            </section>
+
+            {rows.length > 1 && (
+              <section>
+                <h3 className="pv-h">Payment schedule</h3>
+                <div className="pv-sched">
+                  {rows.map((s) => (
+                    <div className={`pv-srow ${s.rem > 0.005 ? '' : 'done'}`} key={s.id}>
+                      <div className="pv-sinfo"><b>{s.label}</b>
+                        <span>{s.rem > 0.005 ? <>Due {fd(s.due_date)}{s.status === 'overdue' && <> · <When due={s.due_date} /></>}</> : 'Paid'}{s.status === 'part' && ` · ${money(s.paid_amount, i.currency)} paid`}</span>
+                        {s.rem > 0.005 && s.before && <span>Includes the earlier unpaid schedule{unpaid.indexOf(s) > 1 ? 's' : ''}</span>}
+                      </div>
+                      <span className="pv-samt num">{money(s.amount, i.currency)}</span>
+                      <div className="pv-sact">
+                        {s.rem <= 0.005 ? <InstPill s="paid" />
+                          : canPay && !noGateway ? <button className="pv-btn pv-btn-pay sm" onClick={() => pay(`upto:${s.id}`)} disabled={busy}>{busyFor(`upto:${s.id}`) ? 'Opening…' : `Pay ${money(s.covers, i.currency)}`}</button>
+                          : <InstPill s={s.status} />}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {payments.length > 0 && (
+              <section>
+                <h3 className="pv-h">Payments received</h3>
+                <table className="pv-table pv-pays">
+                  <thead><tr><th>Date</th><th>Method</th><th className="c-q">Reference</th><th className="r">Amount</th></tr></thead>
+                  <tbody>{payments.map((p, k) => (
+                    <tr key={k}><td>{fd(String(p.paid_at).slice(0, 10))}</td><td>{p.method}<span className="pv-sm mono">{p.tracking_id}</span></td>
+                      <td className="c-q mono">{p.tracking_id || '—'}</td><td className="r num">{money(p.amount, i.currency)}</td></tr>))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {(i.notes || org.terms) && (
+              <section className="pv-notes">
+                {i.notes && <div><h4>Notes</h4><p>{i.notes}</p></div>}
+                {org.terms && <div><h4>Terms</h4><p>{org.terms}</p></div>}
+              </section>
+            )}
+          </div>
+
+          <aside className="pv-side">
+            <div className="pv-sum">
+              <div className="pv-sline"><span>Subtotal</span><span className="num">{money(i.subtotal ?? i.total, i.currency)}</span></div>
+              {Number(i.tax) > 0 && <div className="pv-sline"><span>Tax ({Number(i.tax_pct)}%)</span><span className="num">{money(i.tax, i.currency)}</span></div>}
+              <div className="pv-sline strong"><span>Invoice total</span><span className="num">{money(i.total, i.currency)}</span></div>
+              {Number(i.paid) > 0 && <div className="pv-sline"><span>Paid</span><span className="num">− {money(i.paid, i.currency)}</span></div>}
+              <div className="pv-due"><span>{paidInFull ? 'Balance' : 'Balance due'}</span><b className="num">{money(Math.max(0, i.due), i.currency)}</b></div>
+            </div>
+
+            {paidInFull ? (
+              <div className="pv-paid"><span className="pv-banner-ico">✓</span><div><b>Paid in full</b><div>Thank you. Nothing more is due on this invoice.</div></div></div>
+            ) : canPay && (
+              <div className="pv-pay">
+                {!isDemo && gateways.length > 1 && (
+                  <div className="pv-gws"><h4>Pay with</h4>
+                    {gateways.map((g) => (
+                      <label key={g.id} className={`pv-gw ${gw === g.id ? 'on' : ''}`}>
+                        <input type="radio" name="gw" id={`gw-${g.id}`} checked={gw === g.id} onChange={() => setGw(g.id)} />
+                        <GatewayMark provider={g.provider} size={28} />
+                        <span className="grow"><b>{g.label}</b><span>{GUEST_LINE[g.provider] ?? PROVIDERS[g.provider]?.blurb.split('.')[0]}</span></span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {!isDemo && chosen?.charge_currency && chosen.charge_currency !== i.currency && (
+                  <div className="pv-note">{PROVIDERS[chosen.provider]?.name ?? chosen.label} charges in {chosen.charge_currency}. The {i.currency} amount is converted to {chosen.charge_currency} at the current exchange rate when you click Pay, and you’ll see the exact {chosen.charge_currency} amount before you pay.</div>
+                )}
+                {err && <div className="pv-note bad">{err}</div>}
+                {noGateway ? (
+                  <div className="pv-note warn">Online payment isn’t available for {i.currency} invoices yet. Please contact {org.name}{org.email ? ` at ${org.email}` : ''} to arrange payment.</div>
+                ) : next && (
+                  <>
+                    <div className="pv-next">{rows.length > 1 ? <><b>{next.label}</b> · due {fd(next.due_date)}</> : <>Due {fd(next.due_date)}</>}{next.status === 'overdue' && <> · <When due={next.due_date} /></>}</div>
+                    <button className="pv-btn pv-btn-pay lg" onClick={() => pay(`upto:${next.id}`)} disabled={busy}>
+                      <Icon name="lock" />{busy && mode === `upto:${next.id}` ? 'Opening secure payment…' : `Pay ${money(next.covers, i.currency)}`}
+                    </button>
+                  </>
+                )}
+                <p className="pv-secure"><Icon name="lock" />{isDemo ? 'Demo checkout: no card will be charged.' : `Processed securely by ${provName}. Your card details are never shared with ${org.name}.`}</p>
+              </div>
+            )}
+          </aside>
+        </div>
+      </article>
+
       {amexCard && <AmexCardForm order={amexCard.order} amount={amexCard.amount} currency={amexCard.currency}
         invoiceAmount={amexCard.invoice_amount} invoiceCurrency={amexCard.invoice_currency} onClose={() => setAmexCard(null)} />}
       {demo !== null && (
@@ -211,17 +308,15 @@ export default function Pay() {
 
 function Shell({ org, children }) {
   return (
-    <div className="co" style={{ paddingTop: 32 }}>
-      <div className="cocard">
-        {org && (
-          <div className="cohead" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            {org.logo_url ? <OrgLogo org={org} size={44} /> : <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}><OrgLogo org={org} /><b style={{ fontSize: 15 }}>{org.name}</b></div>}
-            <div className="muted" style={{ fontSize: 12.5, textAlign: 'right' }}>{org.email}{org.phone && <div>{org.phone}</div>}</div>
-          </div>
-        )}
-        {children}
+    <div className="pv">
+      <div className="pv-top">
+        <div className="pv-wrap pv-topin">
+          {org ? (org.logo_url ? <OrgLogo org={org} size={40} /> : <div className="pv-orgname"><OrgLogo org={org} /><b>{org.name}</b></div>) : <span />}
+          <span className="pv-lockchip"><Icon name="lock" />Secure payment</span>
+        </div>
       </div>
-      <div className="cofoot"><span>Secure payments</span>{!org?.white_label && <span>Powered by TravoCloud Payments</span>}</div>
+      <main className="pv-wrap pv-content">{children}</main>
+      <footer className="pv-wrap pv-foot">{org && <span>{org.name}</span>}{!org?.white_label && <span>Powered by TravoCloud Payments</span>}</footer>
     </div>
   );
 }
