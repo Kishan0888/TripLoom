@@ -7,7 +7,6 @@ import ChooseOrg from './pages/ChooseOrg';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminOrgs from './pages/admin/AdminOrgs';
 import AdminOrg from './pages/admin/AdminOrg';
-import AdminFx from './pages/admin/AdminFx';
 import AdminLeads from './pages/admin/AdminLeads';
 import OrgLayout from './components/OrgLayout';
 import Dashboard from './pages/app/Dashboard';
@@ -74,7 +73,7 @@ export default function App() {
       <Route path="/admin" element={<RequireAuth><AdminLayout /></RequireAuth>}>
         <Route index element={<AdminOrgs />} />
         <Route path="orgs/:id" element={<AdminOrg />} />
-        <Route path="fx" element={<AdminFx />} />
+        <Route path="fx" element={<Navigate to="/admin" replace />} />
         <Route path="leads" element={<AdminLeads />} />
       </Route>
       <Route path="/o/:slug" element={<RequireAuth><OrgLayout /></RequireAuth>}>

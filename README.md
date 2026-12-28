@@ -123,6 +123,11 @@ Reconciliation lives on the **Payments Received** page (the separate Reconciliat
 
 When a non-INR invoice is paid in INR outside the payment link (e.g. a USD invoice settled by INR bank transfer), *Record payment* → *Received in: INR* calls `record_manual_payment_inr(invoice, amount_cleared, paid_on, method, reference, received_inr)`. The payment clears the invoice in its own currency but is reconciled in INR (`raw.fx.charged_currency = 'INR'`). `record_manual_payment` is unchanged.
 
+## Exchange rates
+
+- **AMEX on a non-INR invoice:** charged in INR at the live Twelve Data rate at the moment the customer clicks Pay (`inrRate` in the gateway function).
+- **Reference rates (`public.fx_rates`):** used only to estimate the INR value of foreign-currency payments (gateway fee estimate, monthly chart). No longer entered by hand: the `fx-refresh` function updates them from live market rates (open.er-api.com) every hour, scheduled by `pg_cron` (job `fx-refresh-hourly`, minute 7). The admin "Reference FX rates" page was removed (`/admin/fx` redirects to `/admin`).
+
 ## American Express: Hosted Checkout or Direct API
 
 Each AMEX gateway has an **Integration type** (Settings → Payment gateways → American Express):
