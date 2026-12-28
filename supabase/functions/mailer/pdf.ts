@@ -89,8 +89,8 @@ export async function invoicePdf(d: PdfData): Promise<Uint8Array> {
   }
   const status = invStatus(inv);
   text("INVOICE", W - M, y - 18, { f: bold, s: 20, c: BRAND, right: true });
-  const meta: [string, string][] = [["Invoice code", inv.number], ...(inv.invoice_ref ? [["Invoice No.", String(inv.invoice_ref)]] as [string, string][] : []),
-    ...(inv.file_code ? [["File code", String(inv.file_code)]] as [string, string][] : []), ["Issue date", fd(inv.issue_date)]];
+  const meta: [string, string][] = [["Invoice code", inv.number], ...(inv.file_code ? [["File code", String(inv.file_code)]] as [string, string][] : []),
+    ...(inv.invoice_ref ? [["Invoice No.", String(inv.invoice_ref)]] as [string, string][] : []), ["Issue date", fd(inv.issue_date)]];
   if (status !== "paid" && status !== "cancelled" && inv.next_due_date) meta.push(["Next due", fd(inv.next_due_date)]);
   meta.push(["Currency", cur], ["Status", ST_LBL[status] ?? status]);
   let my = y - 36;

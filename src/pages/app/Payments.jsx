@@ -4,7 +4,7 @@ import { supabase, must } from '../../lib/supabase';
 import { useLoad } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
 import { Loading, ErrorBox, SettlePill, Pill, Modal, Field, When, Empty, useToast } from '../../components/ui';
-import { money, inr0, fd, fds, istDate, istTime, today, diffDays, r2 } from '../../lib/format';
+import { money, inr0, fd, fds, istDate, istTime, today, diffDays, r2, sumByCurrency, receivedAmt, receivedCur } from '../../lib/format';
 import { providerName } from '../../lib/gateways';
 
 export function PayTable({ rows, base, onInvoice }) {
@@ -72,7 +72,7 @@ export default function Payments() {
     <>
       <div className="pagehead"><div><h1>Payments Received</h1><p className="sub">Every payment captured through your gateways or marked paid by your team, and its bank reconciliation (usually {org.settle_days} days after payment).</p></div></div>
       <div className="kpis">
-        <div className="kpi"><span className="k">Received</span><span className="v">{inr0(data.reduce((a, p) => a + Number(p.inr_amount), 0))}</span><span className="s">{data.length} payments · INR equivalent</span></div>
+        <div className="kpi"><span className="k">Received</span><span className="v">{sumByCurrency(data, receivedAmt, receivedCur)}</span><span className="s">{data.length} payments · in the currency received</span></div>
         <div className="kpi loud"><span className="k">Pending reconciliation</span><span className="v">{perCurrency(pend, (p) => Number(p.net_amount ?? p.net_inr), settleCur)}</span><span className="s">{pend.length} payments awaiting bank credit</span></div>
         <div className="kpi"><span className="k"><i style={{ background: 'var(--good)' }} />Reconciled</span><span className="v">{perCurrency(done, (p) => Number(p.credit_amount), credCur)}</span><span className="s">{done.length} matched to bank credits</span></div>
         <div className="kpi"><span className="k"><i style={{ background: 'var(--bad)' }} />Credit late</span><span className="v">{late.length}</span><span className="s">Past T+{org.settle_days}. Check with your gateway.</span></div>
@@ -86,21 +86,18 @@ export default function Payments() {
               const sc = settleCur(p), fx = p.raw?.fx;
               const credited = p.settlement_status === 'credited';
               const cc = credCur(p), dv = credited ? r2(Number(p.credit_amount) - expectedFor(p)) : 0;
-              const lateBy = diffDays(p.expected_credit_date, today());
               return (
                 <tr key={p.id}>
                   <td>{fds(istDate(p.paid_at))}<span className="l2">{p.gateway === 'manual' ? 'Marked paid' : istTime(p.paid_at)}</span></td>
                   <td><b>{p.customer_name}</b><span className="l2"><Link className="link" to={`${base}/invoices/${p.invoice_id}`}>{p.invoice_number}</Link></span></td>
                   <td><span className="mono">{p.tracking_id || '—'}</span><span className="l2">{providerName(p.gateway)} · {p.method}</span></td>
                   <td className="right num"><b>{money(p.amount, p.currency)}</b>
-                    {fx?.charged_currency && fx.charged_currency !== p.currency ? <span className="l2">received {money(fx.charged_amount, fx.charged_currency)}</span>
-                      : p.currency !== 'INR' && <span className="l2">@ {Number(p.fx_rate)}</span>}</td>
+                    {fx?.charged_currency && fx.charged_currency !== p.currency && <span className="l2">received {money(fx.charged_amount, fx.charged_currency)}</span>}</td>
                   <td className="right num"><b>{money(p.net_amount ?? p.net_inr, sc)}</b>{Number(p.fee_inr) > 0 && <span className="l2">after {money(p.fee_inr, 'INR')} fee</span>}</td>
                   <td>{credited ? (<>
                       {Math.abs(dv) < 0.005 ? <Pill kind="ok">Reconciled</Pill> : <Pill kind="warn">Reconciled {dv > 0 ? '+' : '−'}{money(Math.abs(dv), cc)}</Pill>}
                       <span className="l2">{fds(p.credit_date)}{p.utr && <> · <span className="mono">{p.utr}</span></>}</span></>)
-                    : (<><SettlePill s={p.settlement_status} />
-                      <span className="l2">{p.settlement_status === 'late' ? <span className="when bad">{lateBy} day{lateBy === 1 ? '' : 's'} late</span> : <>Expected by {fds(p.expected_credit_date)}</>}</span></>)}</td>
+                    : <Pill kind="awaiting">Paid &amp; Pending Reconcile</Pill>}</td>
                   <td className="right">{!credited && canWrite && <button className="btn sm primary" onClick={() => setLogging(p)}>Mark reconciled</button>}</td>
                 </tr>
               );

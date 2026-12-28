@@ -4,7 +4,7 @@ import { supabase, must } from '../../lib/supabase';
 import { useLoad, useSession } from '../../lib/session';
 import { useOrg } from '../../components/OrgLayout';
 import { Loading, ErrorBox, Icon, When, useToast } from '../../components/ui';
-import { inr0, money, today, addDays, fd, fds, istDate, istTime } from '../../lib/format';
+import { inr0, money, today, addDays, fd, fds, istDate, istTime, sumByCurrency, receivedAmt, receivedCur } from '../../lib/format';
 import { PayTable } from './Payments';
 import { QuickLinkModal } from './Invoices';
 import { CustomerModal } from './Customers';
@@ -63,10 +63,10 @@ export default function Dashboard() {
         <Link className="btn" to={`${base}/payments?f=pending`}><Icon name="bank" />Log bank credit</Link>
       </div>
       <div className="kpis">
-        <div className="kpi"><span className="k"><i style={{ background: 'var(--brand)' }} />Invoiced</span><span className="v">{inr0(invoiced)}</span><span className="s">{inRange.length} invoices raised · INR equivalent</span></div>
-        <div className="kpi"><span className="k"><i style={{ background: 'var(--good)' }} />Collected</span><span className="v">{inr0(collected)}</span><span className="s">{pr.length} payments captured</span></div>
-        <div className="kpi"><span className="k"><i style={{ background: 'var(--bad)' }} />Outstanding</span><span className="v">{inr0(outstanding)}</span><span className="s">{overdueN > 0 && <><b>{overdueN} overdue</b> · </>}across all open invoices</span></div>
-        <div className="kpi loud"><span className="k"><i style={{ background: 'var(--thread)' }} />Awaiting bank credit</span><span className="v">{inr0(awaiting)}</span><span className="s">{unrec.length} payouts to match{lateN ? ` · ${lateN} late` : ''}</span></div>
+        <div className="kpi"><span className="k"><i style={{ background: 'var(--brand)' }} />Invoiced</span><span className="v">{sumByCurrency(inRange, (i) => i.total, (i) => i.currency)}</span><span className="s">{inRange.length} invoices raised</span></div>
+        <div className="kpi"><span className="k"><i style={{ background: 'var(--good)' }} />Collected</span><span className="v">{sumByCurrency(pr, receivedAmt, receivedCur)}</span><span className="s">{pr.length} payments captured</span></div>
+        <div className="kpi"><span className="k"><i style={{ background: 'var(--bad)' }} />Outstanding</span><span className="v">{sumByCurrency(inv.filter((i) => Number(i.due) > 0.005), (i) => i.due, (i) => i.currency)}</span><span className="s">{overdueN > 0 && <><b>{overdueN} overdue</b> · </>}across all open invoices</span></div>
+        <div className="kpi loud"><span className="k"><i style={{ background: 'var(--thread)' }} />Awaiting bank credit</span><span className="v">{sumByCurrency(unrec, (p) => p.net_amount ?? p.net_inr, (p) => p.settle_currency || p.currency)}</span><span className="s">{unrec.length} payouts to match{lateN ? ` · ${lateN} late` : ''}</span></div>
       </div>
       <div className="grid2">
         <section className="card"><div className="card-h"><div><h2>Collections by month</h2><p>Gross INR received through your gateways</p></div></div><div className="chart"><BarChart pays={pays} /></div></section>

@@ -7,6 +7,15 @@ export function money(v, cur) {
 }
 export const inr0 = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
 export const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+// Totals kept in their own currencies, e.g. "$10.00 + ₹310" (never converted). INR first.
+export function sumByCurrency(rows, val, cur) {
+  const t = {}; rows.forEach((x) => { const c = cur(x); t[c] = (t[c] || 0) + (Number(val(x)) || 0); });
+  const ks = Object.keys(t).sort((a, b) => (a === 'INR' ? -1 : b === 'INR' ? 1 : a.localeCompare(b)));
+  return ks.length ? ks.map((c) => (c === 'INR' ? inr0(t[c]) : money(t[c], c))).join(' + ') : inr0(0);
+}
+// What a payment brought in, in the currency it was received in (an AMEX payment converted to INR counts in INR).
+export const receivedCur = (p) => (p.raw?.fx?.charged_currency || p.currency);
+export const receivedAmt = (p) => (p.raw?.fx?.charged_currency && p.raw.fx.charged_currency !== p.currency ? Number(p.raw.fx.charged_amount) : Number(p.amount));
 
 // Dates are handled as YYYY-MM-DD strings in India time.
 export function today() {
