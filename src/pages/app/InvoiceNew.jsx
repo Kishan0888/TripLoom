@@ -199,7 +199,7 @@ export default function InvoiceNew() {
               <button className="btn sm" onClick={() => setD((p) => ({ ...p, lines: [...p.lines, { description: '', qty: 1, rate: 0 }] }))}>Add custom line</button>
               <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' }}><label htmlFor="b-tax">Tax %</label><input className="in sm num" id="b-tax" type="number" min="0" step="0.01" style={{ width: 80 }} value={d.tax_pct} onChange={(e) => upd('tax_pct', e.target.value)} /></div>
             </div>
-            <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>Catalogue prices convert at the platform’s reference rate. Edit any rate before sending.</p>
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>Catalogue prices convert at today’s exchange rate. Edit any rate before sending.</p>
           </section>
           <section className="card"><div className="card-h"><div><h2>Payment schedule</h2><p>Each schedule gets its own due date and pay button on the payment link.</p></div>
             <div className="seg" role="group" aria-label="Schedule by">

@@ -10,19 +10,18 @@ import { providerName } from '../../lib/gateways';
 export function PayTable({ rows, base, onInvoice }) {
   if (!rows.length) return <Empty>No payments in this view.</Empty>;
   return (
-    <div className="tw"><table className="t"><thead><tr><th>Date</th>{!onInvoice && <th>Customer & invoice</th>}<th>Gateway & reference</th><th className="right">Amount paid</th><th className="right">INR gross</th><th className="right">Fee</th><th className="right">Net to bank</th><th>Settlement</th></tr></thead><tbody>
-      {rows.map((p) => (
+    <div className="tw"><table className="t"><thead><tr><th>Date</th>{!onInvoice && <th>Customer & invoice</th>}<th>Gateway & reference</th><th className="right">Amount paid</th><th className="right">Fee</th><th className="right">Net to bank</th><th>Reconciliation</th></tr></thead><tbody>
+      {rows.map((p) => { const sc = settleCur(p), net = Number(p.net_amount ?? p.net_inr), fx = p.raw?.fx; return (
         <tr key={p.id}>
           <td>{fds(istDate(p.paid_at))}<span className="l2">{istTime(p.paid_at)}</span></td>
           {!onInvoice && <td><b>{p.customer_name}</b><span className="l2"><Link className="link" to={`${base}/invoices/${p.invoice_id}`}>{p.invoice_number}</Link></span></td>}
           <td><span className="mono">{p.tracking_id || '—'}</span><span className="l2">{providerName(p.gateway)} · {p.method}</span></td>
-          <td className="right num"><b>{money(p.amount, p.currency)}</b>{p.currency !== 'INR' && <span className="l2">@ {Number(p.fx_rate)}</span>}</td>
-          <td className="right num">{money(p.inr_amount, 'INR')}</td>
-          <td className="right num muted">−{money(p.fee_inr, 'INR')}</td>
-          <td className="right num"><b>{money(p.net_inr, 'INR')}</b></td>
-          <td><SettlePill s={p.settlement_status} /></td>
+          <td className="right num"><b>{money(p.amount, p.currency)}</b>{fx?.charged_currency && fx.charged_currency !== p.currency && <span className="l2">received {money(fx.charged_amount, fx.charged_currency)}</span>}</td>
+          <td className="right num muted">−{money(Math.max(0, r2(receivedAmt(p) - net)), sc)}</td>
+          <td className="right num"><b>{money(net, sc)}</b></td>
+          <td>{p.settlement_status === 'credited' ? <Pill kind="ok">Reconciled</Pill> : <Pill kind="awaiting">Paid &amp; Pending Reconcile</Pill>}</td>
         </tr>
-      ))}
+      ); })}
     </tbody></table></div>
   );
 }

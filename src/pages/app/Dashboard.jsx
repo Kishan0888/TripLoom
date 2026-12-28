@@ -69,7 +69,7 @@ export default function Dashboard() {
         <div className="kpi loud"><span className="k"><i style={{ background: 'var(--thread)' }} />Awaiting bank credit</span><span className="v">{sumByCurrency(unrec, (p) => p.net_amount ?? p.net_inr, (p) => p.settle_currency || p.currency)}</span><span className="s">{unrec.length} payouts to match{lateN ? ` · ${lateN} late` : ''}</span></div>
       </div>
       <div className="grid2">
-        <section className="card"><div className="card-h"><div><h2>Collections by month</h2><p>Gross INR received through your gateways</p></div></div><div className="chart"><BarChart pays={pays} /></div></section>
+        <section className="card"><div className="card-h"><div><h2>Collections by month</h2><p>Gross INR received (payments in other currencies are not converted)</p></div></div><div className="chart"><BarChart pays={pays} /></div></section>
         <section className="card"><div className="card-h"><div><h2>Due in the next 14 days</h2><p>Including anything overdue</p></div></div>
           <div className="rowlist">
             {dues.length === 0 ? <div className="empty">Nothing due in the next two weeks.</div> : dues.slice(0, 6).map((d) => (
@@ -98,7 +98,7 @@ function BarChart({ pays }) {
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     months.push({ key, m: d.toLocaleDateString('en-GB', { month: 'short' }), v: 0, cur: k === 0 });
   }
-  pays.forEach((p) => { const k = istDate(p.paid_at).slice(0, 7); const m = months.find((x) => x.key === k); if (m) m.v += Number(p.inr_amount); });
+  pays.forEach((p) => { const k = istDate(p.paid_at).slice(0, 7); const m = months.find((x) => x.key === k); if (m && receivedCur(p) === 'INR') m.v += receivedAmt(p); });
   const W = 560, H = 220, L = 44, B = 28, T = 18, R = 8;
   const max = Math.max(...months.map((x) => x.v), 1);
   const step = max > 2e6 ? 1e6 : max > 4e5 ? 2e5 : 1e5;
